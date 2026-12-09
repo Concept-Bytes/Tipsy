@@ -41,7 +41,7 @@ const lower = (names) => list(names.map((n) => n.toLowerCase()));
 
 async function load() {
   const [state, drinks, pumps] = await Promise.all([get('/state'), get('/drinks'), get('/pumps')]);
-  Object.assign(S, { drinks, pumps, settings: state.settings, wifi: state.wifi, version: state.version, task: state.task, simulated: state.simulated });
+  Object.assign(S, { drinks, pumps, settings: state.settings, wifi: state.wifi, version: state.version, task: state.task, simulated: state.simulated, update: state.update || {} });
   if (state.job && state.job.status === 'running') onJob(state.job);
 }
 
@@ -382,11 +382,29 @@ function Settings() {
       h('div.line', h('div.grow', h('b', 'Open a hotspot when offline'), h('small', 'If Tipsy starts with no network it broadcasts Tipsy-Setup so you can reach it.')),
         toggle(s.hotspot_fallback, (on) => attempt(() => put('/settings', { hotspot_fallback: on }), (r) => { S.settings = r; })))),
 
+    h('h2', 'Software'),
+    updateBox(),
+
     h('h2', 'Machine'),
     h('div.actions',
       btn('Run setup again', () => attempt(() => put('/settings', { setup_complete: false }), (r) => { S.settings = r; S.step = 0; render(); })),
       power('Restart', 'restart'), power('Shut down', 'shutdown')),
   ];
+}
+
+function updateBox() {
+  const u = S.update || {};
+  const busy = S.task && S.task.kind === 'update' && S.task.status === 'running';
+  const check = () => attempt(() => post('/update/check'), (state) => { S.update = state; render(); toast(state.error || (state.available ? 'An update is ready' : 'Tipsy is up to date'), !!state.error); });
+  const install = () => attempt(() => post('/update/install'), (t) => { S.task = t; render(); });
+  const version = u.current ? `Installed version ${u.current}, ${u.current_date}` : 'Version unknown';
+  if (u.supported === false) return h('div.box', h('p.hint', u.error || 'Updates need Tipsy to be installed with git clone.'));
+  if (busy) return h('div.box.task', h('b', S.task.message), h('div.bar.busy', h('i')), h('p.hint', { style: { marginTop: '8px' } }, 'Tipsy restarts when it is done. Do not switch it off.'));
+  return h('div.box',
+    h('div.line', h('div.grow', h('b', u.available ? 'Update ready' : 'Tipsy is up to date'), h('small', version)),
+      u.available ? btn('Update', install, 'small.go') : btn('Check', check, 'small')),
+    u.available && h('div.line', h('div.grow', h('small', u.notes.join('. ') || 'A new version is available.'),
+      h('small', { style: { marginTop: '6px' } }, 'Tipsy downloads it and restarts. Your drinks and settings are kept.'))));
 }
 
 function networkList(onJoined) {
@@ -498,7 +516,7 @@ async function boot() {
     const changed = state.version !== S.version || taskKey !== S.seenTask;
     if (state.task && taskKey !== S.seenTask && S.seenTask) {
       if (state.task.status === 'error') toast(state.task.error, true);
-      if (state.task.status === 'done') toast(state.task.kind === 'menu' ? 'Your new menu is ready' : 'Pictures are ready');
+      if (state.task.status === 'done') toast(state.task.kind === 'menu' ? 'Your new menu is ready' : state.task.kind === 'update' ? state.task.message : 'Pictures are ready');
     }
     S.seenTask = taskKey;
     if (changed) {

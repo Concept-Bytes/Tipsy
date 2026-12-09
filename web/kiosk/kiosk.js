@@ -8,7 +8,7 @@ const toastEl = document.getElementById('toast');
 const RING = 2156;   // circumference of the ring, r = 343
 
 const S = {
-  drinks: [], pumps: [], settings: {}, wifi: {}, url: '',
+  drinks: [], pumps: [], settings: {}, wifi: {}, url: '', update: {}, task: null,
   version: -1, job: null, jobAt: 0, seenJob: null,
   index: 0,            // which drink the carousel is on
   current: '',         // name of the screen being shown
@@ -62,7 +62,7 @@ async function attempt(action, done) {
 let idleTimer;
 function bump() {
   clearTimeout(idleTimer);
-  if (S.current !== 'home' && S.current !== 'job' && S.current !== 'welcome') {
+  if (!['home', 'job', 'welcome', 'updating'].includes(S.current)) {
     idleTimer = setTimeout(() => { if (S.settings.setup_complete) Home(); }, 120000);
   }
 }
@@ -70,7 +70,7 @@ addEventListener('pointerdown', bump, true);
 
 async function load() {
   const [state, drinks, pumps] = await Promise.all([get('/state'), get('/drinks'), get('/pumps')]);
-  Object.assign(S, { drinks, pumps, settings: state.settings, wifi: state.wifi, url: state.url, version: state.version });
+  Object.assign(S, { drinks, pumps, settings: state.settings, wifi: state.wifi, url: state.url, version: state.version, update: state.update || {}, task: state.task });
   if (S.index >= drinks.length) S.index = 0;
 }
 
@@ -311,6 +311,7 @@ function Settings() {
       row(() => Confirm('Empty lines', 'Each loaded pump runs backwards for 10 seconds, sending what is in the tubes back to the bottles.', 'clean', 10), icon('drop', 30), h('span.grow', 'Empty lines')),
       row(() => Confirm('Flush with water', 'Put every intake tube in warm water and a large glass under the spout. Each loaded pump runs for 15 seconds.', 'flush', 15), icon('drop', 30), h('span.grow', 'Flush with water')),
       row(Speed, icon('glass', 30), h('span.grow', 'Pour speed'), h('small', `${S.settings.seconds_per_oz} s per oz`)),
+      row(() => Update(), icon('spark', 30), h('span.grow', 'Update'), h('small' + (S.update.available ? '.new' : ''), S.update.available ? 'Available' : '')),
       row(Power, icon('power', 30), h('span.grow', 'Power')),
     ),
     pill('Done', S.drinks.length || S.settings.setup_complete ? Home : Welcome, 'go'),
@@ -341,6 +342,36 @@ function Speed() {
   page('speed', 'Pour speed', 'For pumps that are not calibrated',
     [h('div.stepper', h('button', { onclick: () => change(-0.5), 'aria-label': 'Less' }, icon('minus', 40)), out, h('button', { onclick: () => change(0.5), 'aria-label': 'More' }, icon('plus', 40))), flip],
     pill('Back', Settings));
+}
+
+async function Update(checkNow) {
+  if (checkNow) {
+    page('update', 'Update', 'Checking GitHub', [h('div.spinner')], []);
+    S.update = await attempt(() => post('/update/check')) || S.update;
+    if (S.current !== 'update') return;
+  }
+  const u = S.update;
+  const version = u.current ? `Installed version ${u.current}, ${u.current_date}` : null;
+  if (u.available) {
+    return page('update', 'Update ready', version,
+      [h('p.note', u.notes.slice(0, 3).join('. ') || 'A new version of Tipsy is available.'),
+        h('p.note', 'Tipsy downloads it and restarts. Your drinks and settings are kept.')],
+      [pill('Later', Settings), pill('Update', () => attempt(() => post('/update/install'), (t) => { S.task = t; Updating(); }), 'go')]);
+  }
+  page('update', 'Update', version,
+    [h('p.big', u.supported === false ? 'Not available' : u.error ? 'Could not check' : 'Up to date'),
+      (u.error || u.supported === false) && h('p.note', u.error || 'Updates need Tipsy to be installed with git clone.')],
+    [pill('Back', Settings), h('button.pill.go', { disabled: u.supported === false, onclick: () => Update(true) }, 'Check now')]);
+}
+
+function Updating() {
+  const t = S.task || {};
+  if (t.status === 'error') { toast(t.error, true); return Update(); }
+  const key = t.status + t.message;
+  if (S.current === 'updating' && Updating.key === key) return;
+  Updating.key = key;
+  page('updating', t.status === 'done' ? 'Updated' : 'Updating', t.status === 'done' ? null : 'Do not switch Tipsy off', [t.status !== 'done' && h('div.spinner'), h('p.note', t.message || 'Starting')],
+    t.status === 'done' ? pill('Done', Settings) : []);
 }
 
 function Power() {
@@ -545,10 +576,12 @@ async function boot() {
   if (S.settings.setup_complete) Home(); else Welcome();
   listen(async (state) => {
     if (state.version !== S.version) {
-      const quiet = ['keys', 'joining', 'measure', 'hotspot', 'job', 'result'];
+      const quiet = ['keys', 'joining', 'measure', 'hotspot', 'job', 'result', 'update', 'updating'];
       await load().catch(() => {});
       if (S.rerender && !quiet.includes(S.current)) S.rerender();
     }
+    S.task = state.task;
+    if (S.current === 'updating') Updating();
     onJob(state.job);
   });
 }

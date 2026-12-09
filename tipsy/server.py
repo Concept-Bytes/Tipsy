@@ -16,7 +16,7 @@ from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, hardware, images, store, wifi
+from . import ai, hardware, images, store, updater, wifi
 from .engine import Busy, CannotPour, engine
 
 logger = logging.getLogger('tipsy.server')
@@ -54,8 +54,10 @@ async def lifespan(app: FastAPI):
     hardware.setup()
     threading.Thread(target=images.warm_cache, args=([d['id'] for d in store.get_drinks()],), daemon=True).start()
     fallback = asyncio.create_task(_hotspot_fallback())
+    checker = asyncio.create_task(_update_checker())
     yield
     fallback.cancel()
+    checker.cancel()
     engine.stop()
     hardware.shutdown()
 
@@ -77,6 +79,19 @@ async def _hotspot_fallback():
         logger.exception('Hotspot fallback failed')
 
 
+async def _update_checker():
+    """Look for a new version shortly after boot and then every six hours."""
+    await asyncio.sleep(float(os.getenv('TIPSY_UPDATE_DELAY', '60')))
+    while True:
+        before = updater.status()['available']
+        state = await asyncio.to_thread(updater.check)
+        if state['available'] != before:
+            touch()
+        if not state['supported']:
+            return
+        await asyncio.sleep(6 * 3600)
+
+
 def fail(status: int, message: str):
     raise HTTPException(status_code=status, detail=message)
 
@@ -93,6 +108,7 @@ def full_state() -> dict:
         'job': engine.snapshot(),
         'task': _task,
         'simulated': hardware.SIMULATED,
+        'update': updater.status(),
     }
 
 
@@ -416,6 +432,41 @@ def qr(kind: str = 'app'):
     buffer = io.BytesIO()
     code.make_image(image_factory=qrcode.image.svg.SvgPathImage).save(buffer)
     return Response(buffer.getvalue(), media_type='image/svg+xml', headers={'Cache-Control': 'no-cache'})
+
+
+# ------------------------------------------------------------------ updates
+
+@app.post('/api/update/check')
+def update_check():
+    state = updater.check()
+    touch()
+    return state
+
+
+def _install_update() -> None:
+    def progress(message):
+        _task['message'] = message
+        touch()
+    updater.install(progress)
+    touch()
+    if hardware.SIMULATED:
+        _task['message'] = 'Updated. Restart Tipsy to finish.'
+        return
+    _task['message'] = 'Restarting'
+    touch()
+    engine.stop()
+    result = subprocess.run(['sudo', '-n', 'systemctl', 'reboot'], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise updater.UpdateError('Updated, but Tipsy could not restart itself. Switch it off and on.')
+
+
+@app.post('/api/update/install')
+def update_install():
+    if engine.busy():
+        fail(409, 'Wait for the pour to finish, then update.')
+    if not updater.status()['supported']:
+        fail(400, 'Updates need Tipsy to be installed with git clone.')
+    return _start_task('update', 'Downloading the update', _install_update)
 
 
 # ------------------------------------------------------------------- system

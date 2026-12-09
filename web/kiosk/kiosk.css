@@ -129,6 +129,7 @@ body { display: grid; place-items: center; }
 .row.empty-slot .grow { color: var(--faint); font-weight: 500; }
 .row.on { box-shadow: inset 0 0 0 2px var(--neon); }
 .row .icon { color: var(--dim); }
+.row small.new { color: #1a0a00; background: var(--neon); padding: 4px 12px; border-radius: 14px; font-weight: 700; }
 
 .stepper { display: flex; align-items: center; gap: 18px; }
 .stepper button { width: 84px; height: 84px; border-radius: 50%; background: var(--char); display: grid; place-items: center; box-shadow: inset 0 0 0 2px var(--line); }

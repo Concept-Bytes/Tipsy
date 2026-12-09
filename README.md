@@ -112,6 +112,17 @@ use and picks a small chat model for recipes and a fast image model for pictures
 it keeps working when models are retired. To pin specific models, open
 **Choose the AI models yourself** in Settings.
 
+## Updates
+
+Tipsy looks at this GitHub repository about a minute after it starts and every six
+hours after that. When there is something new, **Update** in the touchscreen settings
+and **Software** on the phone page show it. Tap Update and Tipsy downloads the new
+code, installs any new packages and reboots. Nothing is installed until you tap.
+
+- Tipsy follows the branch it was cloned from, so it must be installed with `git clone`.
+- Your drinks, pumps and settings are in `data/`, which updates never touch.
+- If files were edited by hand on the Pi, the update stops instead of overwriting them.
+
 ## Run it on a laptop
 
 No Pi needed. Pumps and Wi-Fi are simulated.
