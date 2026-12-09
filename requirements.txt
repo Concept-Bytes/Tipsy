@@ -1,10 +1,8 @@
-streamlit
-pygame
-RPi.GPIO
-python-dotenv
-requests
+fastapi
+uvicorn[standard]
 openai
-pydantic
-rembg
-onnxruntime
-qrcode[pil]
+pillow
+qrcode
+# GPIO is not listed here on purpose. On the Pi, scripts/install.sh installs
+# python3-rpi-lgpio with apt (it provides RPi.GPIO on the Pi 5). Without a GPIO
+# library Tipsy runs with simulated pumps, which is what you want on a laptop.

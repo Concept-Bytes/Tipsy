@@ -1,208 +1,153 @@
-# Tipsy the AI Cocktail Maker Project
+# Tipsy, the AI cocktail maker
 
-This project is a multi-part cocktail maker system designed to run on a Raspberry Pi. It integrates three separate modules:
+Tipsy is a Raspberry Pi cocktail machine. It drives up to 12 pumps through a custom
+board, shows a touchscreen menu on a round display, and uses OpenAI to invent recipes
+for whatever is on your pumps and to draw each drink.
 
-1. **Streamlit App (app.py):**  
-   Allows users to configure pump settings, generate cocktail recipes (using an OpenAI API), and view a recipe book with cocktail images and details.
+This is Tipsy 2: one engine, a round-first touchscreen UI, and a phone page you open
+by scanning a QR code on the machine. The original Pygame and Streamlit code is in
+[`legacy/`](legacy/).
 
-2. **Pygame Interface (interface.py):**  
-   Provides a full-screen, swipeable interface for cocktail selection. The interface displays a background image (`tipsy.png`), overlays the selected cocktail logo, and includes extra interactive logos (`single.png` and `double.png`) to select drink mode (single or double). It features various animations such as text zoom and logo pop effects, and displays pouring/loading overlays.
+## What is in the box
 
-3. **Pump Controller (controller.py):**  
-   Reads the selected cocktail and pump configuration (from `cocktails.json` and `pump_config.json`), then controls 12 pumps via the Raspberry Pi GPIO (using L91105 motor drivers) to mix the drink. The controller uses a mapping of ingredients to pump pins.
+| Part | Where | What it does |
+|---|---|---|
+| Engine | `tipsy/` | Owns the pumps, recipes, settings, Wi-Fi and artwork. Serves both screens. |
+| Touchscreen | `web/kiosk/` | 720 x 720 round UI: swipe through drinks, pour, stop, settings, Wi-Fi. |
+| Phone page | `web/app/` | Menu, recipe editing, pump setup, calibration, AI menu writing, settings. |
+| Board | `PCB Board Production/` | Gerbers, BOM and placement files for the pump driver board. |
 
-4. **Main Launcher (main.py) (optional):**  
-   A helper script to launch both the Streamlit app and Pygame interface concurrently.
+## Hardware
 
----
+- Raspberry Pi 5 (a Pi 4 also works)
+- Waveshare 4 inch round display, 720 x 720, with touch
+- The Tipsy board: 12 L9110S motor drivers, one per pump
+- Up to 12 peristaltic pumps
 
-## Features
+Pump wiring (BCM pin numbers, as used by `tipsy/store.py`):
 
-- **Cocktail Recipe Generation:**  
-  Generates cocktail recipes (via OpenAI API) based on pump configuration and bartender requests.
+| Pump | IA | IB | | Pump | IA | IB |
+|---|---|---|---|---|---|---|
+| 1 | 17 | 4 | | 7 | 20 | 21 |
+| 2 | 22 | 27 | | 8 | 16 | 12 |
+| 3 | 9 | 10 | | 9 | 7 | 8 |
+| 4 | 5 | 11 | | 10 | 25 | 24 |
+| 5 | 13 | 6 | | 11 | 23 | 18 |
+| 6 | 26 | 19 | | 12 | 15 | 14 |
 
-- **Swipe & Mode Selection Interface:**  
-  Use touch/mouse swipe gestures to navigate cocktail logos. Tap the extra logos (`single.png` and `double.png`) to select drink mode, triggering animations and overlays.
+If every pump runs the wrong way, turn on **Reverse all pumps** in Settings. If one
+pump does, open that pump on the phone page and turn on **Runs backwards**.
 
-- **Pump Control:**  
-  Uses Raspberry Pi GPIO and L91105 motor drivers to run pumps based on the selected cocktail’s ingredients.
+The board files in `PCB Board Production/` can be sent to a PCB manufacturer as they are.
 
-- **Configurable Pump Setup:**  
-  Pump-to-ingredient mapping is stored in `pump_config.json`.
+![The Tipsy board](./board.jpg)
 
-- **Persistent API Key:**  
-  The Streamlit app prompts for an OpenAI API key (if not found in a `.env` file) and saves it for future use.
+## Install on the Pi
 
----
+Start from Raspberry Pi OS with desktop, with the display working.
 
-## Hardware Requirements
+```bash
+git clone https://github.com/Concept-Bytes/Tipsy
+cd Tipsy
+bash scripts/install.sh
+sudo reboot
+```
 
-- **Raspberry Pi (any recent model)**  
-- **L91105 Motor Drivers** for each pump  
-- **12 Pumps** connected to the L91105 boards, with the following GPIO pin configuration:
+The installer:
 
-  | Pump    | IA Pin | IB Pin |
-  |---------|--------|--------|
-  | Pump 1  | GPIO17 | GPIO4  |
-  | Pump 2  | GPIO22 | GPIO27 |
-  | Pump 3  | GPIO10 | GPIO9  |
-  | Pump 4  | GPIO5  | GPIO11 |
-  | Pump 5  | GPIO13 | GPIO6  |
-  | Pump 6  | GPIO26 | GPIO19 |
-  | Pump 7  | GPIO20 | GPIO21 |
-  | Pump 8  | GPIO12 | GPIO16 |
-  | Pump 9  | GPIO8  | GPIO7  |
-  | Pump 10 | GPIO24 | GPIO25 |
-  | Pump 11 | GPIO18 | GPIO23 |
-  | Pump 12 | GPIO14 | GPIO15 |
+- installs Python packages into `venv/`, and `python3-rpi-lgpio` for GPIO
+  (the classic `RPi.GPIO` package does not work on the Pi 5)
+- runs Tipsy as a service that starts at boot (`tipsy.service`)
+- opens the touchscreen UI full screen in Chromium at login
+- lets Tipsy change Wi-Fi networks, restart and shut down
 
-- **Touchscreen or Mouse** for interacting with the Pygame interface
+After the reboot the screen shows a welcome page. Connect Wi-Fi there, then scan the
+QR code to finish setup on your phone.
 
-### PCB Files
+### Setting up without Wi-Fi
 
-The project includes custom PCB designs for the pump controller circuitry. These files are located in the `/PCB Board Production` folder and contain everything needed for fabrication:
-- **Gerber Files:** All layers required for manufacturing the PCB.
-- **Bill of Materials (BOM):** A complete list of components.
-- **Component Position Files:** Placement and assembly details.
+If Tipsy starts with no network, after about 40 seconds it opens its own network,
+**Tipsy-Setup** (password `tipsytipsy`). On the touchscreen, go to Settings, Wi-Fi,
+Use phone. Scan the first QR code to join that network and the second to open Tipsy,
+then pick your home Wi-Fi. Your phone drops off when Tipsy switches networks, so
+rejoin your home Wi-Fi and scan the QR code on the screen again.
 
-You can send these files directly to a PCB manufacturer (such as JLCPCB) to have the custom boards produced.
+## Using it
 
----
+**Touchscreen.** Swipe to browse, tap the drink, choose Single or Double. The ring
+fills as the drink pours and Stop is always on screen. The gear at the top opens
+Wi-Fi, pumps, priming, emptying and flushing the lines, pour speed and power.
 
-## Software Dependencies
+**Phone page.** Scan the QR code under Settings, Phone app.
 
-- **Python 3.x**
-- **Streamlit**  
-  `pip install streamlit`
-- **Pygame**  
-  `pip install pygame`
-- **RPi.GPIO** (or similar, for Raspberry Pi GPIO control)  
-  `pip install RPi.GPIO`
-- **python-dotenv**  
-  `pip install python-dotenv`
-- **Requests**  
-  `pip install requests`
-- **OpenAI Python Library**  
-  `pip install openai`
-- **Pydantic**  
-  `pip install pydantic`
-  Requires `numpy<2.0`; on Raspberry Pi 4 (64‑bit) only supported on OS kernel versions ≤6.6.51. Avoid mass‑upgrading numpy or other system software without verifying compatibility.
+- **Menu**: pour, edit amounts, favorite, redraw or delete a drink.
+- **Bar**: type what is on each pump. Tune a pump to test or calibrate it.
+- **Create**: ask the bartender for a new menu, or build a drink with sliders.
+- **Settings**: OpenAI key, pouring options, Wi-Fi, restart.
 
- 
- > **Note on ONNX Runtime Compatibility:** This project uses `rembg` for background removal (via ONNX Runtime). ONNX Runtime requires `numpy<2.0`, and on Raspberry Pi 4 (64‑bit) only supports OS kernel versions ≤6.6.51. Avoid mass‑upgrading numpy, the OS kernel, or other system packages without verifying compatibility.
+Drinks that need an ingredient you have not loaded stay on the menu, greyed out,
+and say what is missing.
 
----
+### Calibration and speed
 
-## Installation & Setup
+Out of the box every pump is assumed to take 8 seconds per ounce. To make pours
+accurate, calibrate each pump: Tipsy runs it for 10 seconds and you enter how many
+ounces came out.
 
-1. **Clone the Repository:**  
-   ```bash
-   git clone https://github.com/Concept-Bytes/Tipsy
-   cd Tipsy
-   ```
+The pumps already run at full power, so software cannot make one pump faster.
+Two things do shorten a drink:
 
-2. **Install Dependencies:**  
-   ```bash
-   pip install -r requirements.txt
-   ```
-   *(Alternatively, install the packages listed above individually.)*
+- **Load the same ingredient on two pumps.** Tipsy splits the pour between them, which
+  halves the wait for a big mixer.
+- **Pumps at once** in Settings (default 4). A drink takes about as long as its largest
+  pour when all its ingredients run together.
 
-3. **Configure GPIO & Hardware:**  
-   Wire your pumps to the Raspberry Pi as per the pin mapping provided above. Ensure your L91105 drivers and pumps are correctly connected.
+Beyond that, speed comes from hardware: supply voltage up to the pump's rating, wider
+tubing, or higher-flow pumps within what the L9110S drivers can supply.
 
-4. **Set Up API Key:**  
-   When running the Streamlit app (app.py), you will be prompted to enter your OpenAI API key. This key will be saved to a `.env` file for future use.
+### AI models
 
-5. **Prepare JSON Files:**  
-   - Edit `pump_config.json` to map pumps to your desired ingredients.  
-   - Generate cocktail recipes via the Streamlit interface (app.py) to create/update `cocktails.json`.
+Add your OpenAI key on the phone page. Tipsy asks the API which models your key can
+use and picks a small chat model for recipes and a fast image model for pictures, so
+it keeps working when models are retired. To pin specific models, open
+**Choose the AI models yourself** in Settings.
 
-6. **Place Image Assets:**  
-   - Ensure `tipsy.png` is in the project root.  
-   - Place your cocktail logo images in the `drink_logos` folder.  
-   - Ensure `single.png`, `double.png`, `pouring.png`, and `loading.png` are in the project root (or adjust paths accordingly).
+## Run it on a laptop
 
-7. **PCB Board Production Files:** 
-   Check the `/PCB Board Production` folder for Gerber files, BOM, and component placement files required for PCB manufacturing. Send these files to your chosen PCB manufacturer (e.g., JLCPCB).
-   ![PCB Screenshot](./board.jpg)
----
+No Pi needed. Pumps and Wi-Fi are simulated.
 
-## Running the Project
+```bash
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+python -m tipsy
+```
 
-### Option 1: Launch Separately
-- **Streamlit App:**  
-  ```bash
-  streamlit run app.py
-  ```
-- **Pygame Interface:**  
-  ```bash
-  python interface.py
-  ```
-- **Controller:**  
-  After selecting a cocktail and mode, run the controller on the Raspberry Pi:  
-  ```bash
-  python controller.py
-  ```
+Then open <http://localhost:8000/kiosk/> for the touchscreen and
+<http://localhost:8000/> for the phone page.
 
-### Option 2: Launch Together Using Main Launcher
-- **Main Launcher (main.py):**  
-  ```bash
-  python main.py
-  ```
-  This script launches both the Streamlit app and the Pygame interface concurrently. (You can run the controller separately when ready.)
+Tests: `pip install pytest httpx && python -m pytest tests`
 
----
+## Where your data lives
 
-## Controller Operation
+Everything about your bar is in `data/` (ignored by git): `settings.json`,
+`pumps.json`, `drinks.json` and `images/`. Back up that folder to keep your setup.
+On first start Tipsy fills it from `seed/`, or from an old `pump_config.json`,
+`cocktails.json`, `drink_logos/` and `.env` if you are upgrading from Tipsy 1.
 
-The `controller.py` script will:
-1. Read `pump_config.json` and `cocktails.json`.
-2. Determine which cocktail is selected by reading `selected_cocktail.txt`.
-3. Determine the drink mode (single or double) by reading `selected_mode.txt`.
-4. Activate the appropriate pumps via GPIO for the required duration based on the cocktail recipe.  
-*Adjust the conversion factor (seconds per ounce) in `controller.py` to suit your pump flow rate.*
-
----
-
-## Configuration Options
-
-Several settings can be configured via environment variables, or in a .env file.
-* OPENAI_API_KEY: Your API key for OpenAI. This is set when you first run the streamlit app.
-* DEBUG: Set to 'true' to enable debug logging and disable motor control
-* OZ_COEFFICIENT: The number of seconds required for your pumps to pour 1oz of liquid.
-* INVERT_PUMP_PINS: Set to 'true' to invert the direction of your pumps.
-* PUMP_CONCURRENCY: The number of pumps that should run simultaneously.
-* FULL_SCREEN: Set to 'false' to disable full screen mode for the PyGame interface. Useful for debugging.
-* SHOW_RELOAD_COCKTAILS_BUTTON: Set to 'true' to show a reload button for manually reloading the list of cocktails
-* RELOAD_COCKTAILS_TIMEOUT: Set to a number of milliseconds to automatically reload the list of cocktails that often.
-* RETRACTION_TIME: Set to a number of seconds to reverse the motors at the end of a pour. This should help prevent buildup on the ends of the tubing.
-* USE_GPT_TRANSPARENCY: Set to 'true' to enable native image transparency in OpenAI. This should produce more consistent image results. This uses the `gpt-image-1` model. Your organization must be verified to use the model `gpt-image-1`. Please go to: https://platform.openai.com/settings/organization/general and click on Verify Organization. If you just verified, it can take up to 15 minutes for access to propagate.
-* COCKTAIL_IMAGE_SCALE: The size (as a decimal, ie. 0.75 for 75%) you want to scale the cocktail images to, relative to the screen size. Defaults to 1.0, or full screen.
-
----
+Environment variables: `TIPSY_PORT` (default 8000), `TIPSY_DATA_DIR`,
+`TIPSY_SIMULATE=1` to force simulated pumps, `TIPSY_LOG=DEBUG` for verbose logs.
 
 ## Troubleshooting
 
-- **GPIO Issues:**  
-  Ensure that your wiring matches the pin mappings in `controller.py` and that your Raspberry Pi user has permissions to access GPIO.
+- **Screen is blank after boot**: check the service with `journalctl -u tipsy -f`, and
+  that the Pi boots to the desktop with auto-login.
+- **Pumps do nothing**: if the top of the phone page says "pumps simulated", the GPIO
+  library is missing. Run the installer again.
+- **Wi-Fi list is empty or joining fails**: Tipsy uses NetworkManager (`nmcli`). Run
+  the installer again to restore its permission to manage networks.
+- **The bartender fails**: use **Test key** in Settings. The message from OpenAI is
+  shown as is.
 
-- **Image Loading Errors:**  
-  Verify that all image files (`tipsy.png`, `pouring.png`, `loading.png`, logos, etc.) are present and paths are correct.
+## Fonts
 
-- **API Key Issues:**  
-  If the API key prompt appears on every run, ensure the `.env` file is being written to and that you have appropriate write permissions.
-
-- **Dependency Errors:**  
-  Check that all Python dependencies are installed correctly. Use `pip freeze` to verify.
-
----
-
-## License
-
-*Include your project license here (e.g., MIT License).*
-
----
-
-## Acknowledgments
-
-*Mention any libraries, tutorials, or contributors that helped build this project.*
+Caprasimo and Instrument Sans, both under the SIL Open Font License.

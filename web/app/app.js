@@ -1,0 +1,512 @@
+// Tipsy phone page. Opened from the QR code on the machine; nothing to install.
+import { h, get, post, put, del, listen, liveProgress, icon, wifiBars, oz, list } from '/shared/ui.js';
+
+const main = document.getElementById('main');
+const tabsEl = document.getElementById('tabs');
+const layer = document.getElementById('layer');
+const toastEl = document.getElementById('toast');
+const statusEl = document.getElementById('status');
+
+const S = {
+  tab: 'menu', filter: 'all',
+  drinks: [], pumps: [], settings: {}, wifi: {}, ingredients: [],
+  version: -1, job: null, jobAt: 0, seenJob: '', task: null, seenTask: '',
+  step: 0,            // setup wizard step
+  afterJob: null,     // what to do when the running pump job ends
+  stale: false,       // data changed while the user was typing
+};
+
+// ------------------------------------------------------------------ helpers
+
+let toastTimer;
+function toast(message, bad) {
+  toastEl.textContent = message;
+  toastEl.className = 'show' + (bad ? ' bad' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toastEl.className = bad ? 'bad' : ''), bad ? 5000 : 2800);
+}
+
+async function attempt(action, done) {
+  try {
+    const result = await action();
+    if (done) await done(result);
+    return result;
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+const btn = (label, onclick, kind = '') => h('button.btn' + (kind ? '.' + kind : ''), { onclick, type: 'button' }, label);
+const lower = (names) => list(names.map((n) => n.toLowerCase()));
+
+async function load() {
+  const [state, drinks, pumps] = await Promise.all([get('/state'), get('/drinks'), get('/pumps')]);
+  Object.assign(S, { drinks, pumps, settings: state.settings, wifi: state.wifi, version: state.version, task: state.task, simulated: state.simulated });
+  if (state.job && state.job.status === 'running') onJob(state.job);
+}
+
+function typing() {
+  const el = document.activeElement;
+  return el && main.contains(el) && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && el.type !== 'range';
+}
+main.addEventListener('focusout', () => setTimeout(() => { if (S.stale && !typing()) { S.stale = false; render(); } }, 60));
+
+/** The neon ring around a drink. Returns the element plus a way to set progress. */
+function halo(src) {
+  const el = h('div.halo', {
+    html: `<svg viewBox="0 0 220 220"><circle class="glow" cx="110" cy="110" r="100"/><circle class="tube" cx="110" cy="110" r="100"/>
+      <circle class="core" cx="110" cy="110" r="100"/><circle class="fill" cx="110" cy="110" r="100" transform="rotate(-90 110 110)"/></svg>`,
+  });
+  el.append(src ? h('img', { src, alt: '' }) : h('div.none', icon('drop', 90)));
+  const fill = el.querySelector('.fill');
+  el.progress = (p) => { fill.style.strokeDashoffset = 628.3 * (1 - p); };
+  return el;
+}
+
+function sheet(build) {
+  const shade = h('div.shade');
+  const el = h('div.sheet');
+  const close = () => {
+    el.classList.add('leave'); shade.classList.add('leave');
+    setTimeout(() => { el.remove(); shade.remove(); if (!layer.children.length) document.body.classList.remove('locked'); }, 220);
+  };
+  shade.onclick = close;
+  el.append(h('button.x', { onclick: close, 'aria-label': 'Close' }, icon('close', 22)));
+  const fill = () => { el.replaceChildren(el.firstChild, ...[build(close, fill)].flat(Infinity).filter(Boolean)); };
+  fill();
+  layer.append(shade, el);
+  document.body.classList.add('locked');
+  return close;
+}
+
+function toggle(on, onchange) {
+  const el = h('button.switch' + (on ? '.on' : ''), { type: 'button', role: 'switch', 'aria-checked': String(on) });
+  el.onclick = () => { on = !on; el.classList.toggle('on', on); el.setAttribute('aria-checked', String(on)); onchange(on); };
+  return el;
+}
+
+// --------------------------------------------------------------------- menu
+
+function Menu() {
+  const filters = [['all', 'All'], ['ready', 'Ready to pour'], ['fav', 'Favorites']];
+  const shown = S.drinks.filter((d) => S.filter === 'all' || (S.filter === 'ready' ? d.ready : d.favorite));
+  return [
+    h('h1', 'Menu'),
+    h('div.chips', filters.map(([key, label]) => h('button' + (S.filter === key ? '.on' : ''), { onclick: () => { S.filter = key; render(); } }, label))),
+    shown.length
+      ? h('div.grid', shown.map((d) => h('button.card' + (d.ready ? '' : '.missing'), { onclick: () => Drink(d.id) },
+        d.favorite && h('span.fav', icon('star', 20)),
+        h('img', { src: d.thumb, alt: '', loading: 'lazy' }),
+        h('span.fun', d.fun_name),
+        h('span.real', d.ready ? (d.fun_name === d.name ? oz(d.total_oz) : d.name) : 'Needs ' + lower(d.missing)))))
+      : h('div.blank',
+        S.drinks.length ? h('p', S.filter === 'fav' ? 'No favorites yet. Open a drink and tap the star.' : 'Nothing is ready. Load the missing ingredients under Bar.')
+          : [h('p', 'The menu is empty.'), h('div.actions', { style: { justifyContent: 'center' } }, btn('Create drinks', () => go('create'), 'go'))]),
+  ];
+}
+
+function Drink(id) {
+  let drink = S.drinks.find((d) => d.id === id);
+  if (!drink) return;
+  let recipe = drink.ingredients.map((i) => ({ ...i }));
+  let dirty = false;
+
+  sheet((close, redraw) => {
+    drink = S.drinks.find((d) => d.id === id) || drink;
+    const total = recipe.reduce((sum, i) => sum + i.oz, 0);
+    const change = (item, by) => { item.oz = Math.max(0.25, Math.min(8, Math.round((item.oz + by) * 4) / 4)); dirty = true; redraw(); };
+    const save = () => put('/drinks/' + id, { ingredients: recipe }).then(async () => { dirty = false; await load(); render(); });
+    const pour = (size) => attempt(async () => { if (dirty) await save(); return post('/pour', { drink_id: id, size }); }, (job) => { close(); onJob(job); });
+    const star = () => attempt(() => put('/drinks/' + id, { favorite: !drink.favorite }), async () => { await load(); render(); redraw(); });
+    const remove = (e) => {
+      if (e.currentTarget.dataset.armed) return attempt(() => del('/drinks/' + id), async () => { close(); await load(); render(); toast('Drink deleted'); });
+      e.currentTarget.dataset.armed = '1';
+      e.currentTarget.lastChild.textContent = 'Tap again to delete';
+    };
+    const picture = () => attempt(() => post(`/drinks/${id}/image`), () => { close(); toast('Drawing a new picture. This takes about a minute.'); });
+
+    return [
+      halo(drink.image),
+      h('h1', drink.fun_name),
+      drink.fun_name !== drink.name && h('p.real', drink.name),
+      h('ul.recipe', recipe.map((item) => h('li',
+        h('span.n', item.name, drink.missing.includes(item.name) && h('small', 'Not on any pump')),
+        h('button.round', { onclick: () => change(item, -0.25), 'aria-label': `Less ${item.name}` }, icon('minus', 20)),
+        h('output', oz(item.oz)),
+        h('button.round', { onclick: () => change(item, 0.25), 'aria-label': `More ${item.name}` }, icon('plus', 20))))),
+      !drink.ready && h('p.hint.warn', { style: { marginTop: '10px' } }, `Load ${lower(drink.missing)} under Bar to pour this drink.`),
+      h('div.actions.split',
+        h('button.btn.go', { disabled: !drink.ready, onclick: () => pour('single') }, `Single ${oz(total)}`),
+        h('button.btn', { disabled: !drink.ready, onclick: () => pour('double') }, `Double ${oz(total * 2)}`)),
+      dirty && h('div.actions', btn('Save this recipe', () => attempt(save, () => { toast('Recipe saved'); redraw(); }), 'wide')),
+      h('div.actions.split',
+        h('button.btn.small.quiet', { onclick: star }, icon('star', 18), drink.favorite ? 'Remove favorite' : 'Favorite'),
+        S.settings.has_api_key && h('button.btn.small.quiet', { onclick: picture }, icon('brush', 18), 'New picture'),
+        h('button.btn.small.quiet', { onclick: remove }, icon('trash', 18), h('span', 'Delete'))),
+    ];
+  });
+}
+
+// ------------------------------------------------------------------ pouring
+
+let pourEl = null;
+function onJob(job) {
+  if (!job) return;
+  S.job = job; S.jobAt = performance.now();
+  const key = job.id + job.status;
+  if (job.status === 'running') {
+    if (!pourEl) openPour();
+    pourEl.update();
+  } else if (pourEl && S.seenJob !== key) {
+    pourEl.finish(job);
+  }
+  S.seenJob = key;
+}
+
+function openPour() {
+  const job = S.job;
+  const drink = S.drinks.find((d) => d.id === job.drink_id);
+  const ring = halo(drink ? drink.image : null);
+  ring.classList.add('live');
+  const title = h('h1', (job.kind === 'pour' && job.size === 'double' ? 'Double ' : '') + job.title);
+  const steps = h('ul.steps');
+  const stop = h('button.btn.stop', { onclick: () => attempt(() => post('/stop'), (r) => onJob(r.job)) }, 'Stop');
+  pourEl = h('div.pour', ring, title, steps, stop);
+  let frame;
+  const tick = () => { ring.progress(liveProgress(S.job, S.jobAt)); frame = requestAnimationFrame(tick); };
+  pourEl.update = () => {
+    steps.replaceChildren(...S.job.steps.slice(0, 8).map((s) => {
+      const left = Math.max(0, Math.ceil(s.seconds * (1 - s.progress)));
+      return h('li.' + s.state, h('span.dot'), h('span', s.label), h('span', s.state === 'running' ? `${left} s` : s.oz ? oz(s.oz) : `pump ${s.pump}`));
+    }));
+  };
+  pourEl.finish = (done) => {
+    cancelAnimationFrame(frame);
+    const ok = done.status === 'done';
+    ring.progress(ok ? 1 : done.progress);
+    if (ok) ring.classList.remove('live');
+    title.textContent = ok ? (done.kind === 'pour' ? 'Enjoy' : 'Done') : done.status === 'error' ? 'Pump error' : 'Stopped';
+    steps.replaceChildren();
+    stop.remove();
+    pourEl.append(h('p.hint', ok ? (done.kind === 'pour' ? done.title : '') : 'All pumps are off.'));
+    const el = pourEl;
+    setTimeout(() => {
+      el.remove(); pourEl = null;
+      const next = S.afterJob; S.afterJob = null;
+      if (next && ok) next();
+    }, ok && S.afterJob ? 900 : 2200);
+  };
+  document.body.append(pourEl);
+  tick();
+}
+
+// ---------------------------------------------------------------------- bar
+
+function pumpRows() {
+  return [
+    h('datalist', { id: 'ings' }, S.ingredients.map((n) => h('option', { value: n }))),
+    S.pumps.map((p) => h('div.pump' + (p.ingredient ? '' : '.none'),
+      h('span.num', p.id),
+      h('input.in', {
+        value: p.ingredient, placeholder: 'Empty', list: 'ings', autocomplete: 'off', autocapitalize: 'words', 'aria-label': `Pump ${p.id}`,
+        onchange: (e) => attempt(() => put('/pumps/' + p.id, { ingredient: e.target.value }), () => toast(e.target.value.trim() ? `Pump ${p.id} is ${e.target.value.trim()}` : `Pump ${p.id} is empty`)),
+      }),
+      h('button.more' + (p.seconds_per_oz ? '.cal' : ''), { onclick: () => PumpSheet(p.id) }, p.seconds_per_oz ? `${p.seconds_per_oz} s/oz` : 'Tune'))),
+  ];
+}
+
+function Bar() {
+  const loaded = S.pumps.filter((p) => p.ingredient).length;
+  const run = (kind, seconds) => attempt(() => post('/pumps/run', { kind, pumps: 'loaded', seconds }), onJob);
+  const job = (title, text, kind, seconds) => h('div.line', h('div.grow', h('b', title), h('small', text)),
+    h('button.btn.small', { disabled: !loaded, onclick: () => run(kind, seconds) }, 'Start'));
+  return [
+    h('h1', 'Bar'),
+    h('p.lead', 'Type what each pump’s tube is sitting in. Drinks that need something you have not loaded are greyed out on the menu.'),
+    h('div.box', pumpRows()),
+    h('p.hint', { style: { marginTop: '10px' } }, 'Faster pours: put the same ingredient on two pumps and Tipsy splits it between them.'),
+    h('h2', 'Lines'),
+    h('div.box',
+      job('Prime', 'Fills each tube. Put a glass under the spout. 6 seconds per pump.', 'prime', 6),
+      job('Empty', 'Runs backwards so what is in the tubes returns to the bottles.', 'clean', 10),
+      job('Flush with water', 'Put the tubes in warm water and a large glass under the spout.', 'flush', 15)),
+  ];
+}
+
+function PumpSheet(id, measure) {
+  sheet((close, redraw) => {
+    const p = S.pumps[id - 1];
+    const SECONDS = 10;
+    const test = (seconds, then) => attempt(() => post('/pumps/run', { kind: 'test', pumps: [id], seconds }), (job) => { close(); S.afterJob = then; onJob(job); });
+    if (measure) {
+      const input = h('input.in', { type: 'number', step: '0.1', min: '0.1', inputmode: 'decimal', placeholder: 'For example 1.4' });
+      return [
+        h('h1', 'How much came out?'),
+        h('p.lead', { style: { textAlign: 'center' } }, `Pump ${id} ran for ${SECONDS} seconds.`),
+        h('label.f', h('span', 'Ounces in the glass'), input),
+        h('div.actions', btn('Save calibration', () => attempt(() => post(`/pumps/${id}/calibrate`, { seconds: SECONDS, measured_oz: input.value }),
+          async (pump) => { close(); await load(); render(); toast(`Pump ${id} pours 1 oz in ${pump.seconds_per_oz} seconds`); }), 'go.wide')),
+      ];
+    }
+    return [
+      h('h1', `Pump ${id}`),
+      h('p.real', p.ingredient || 'Empty'),
+      h('div.box',
+        h('div.line', h('div.grow', h('b', 'Test'), h('small', 'Runs this pump for 5 seconds.')), btn('Run', () => test(5, null), 'small')),
+        h('div.line', h('div.grow', h('b', 'Calibrate'), h('small', p.seconds_per_oz
+          ? `Pours 1 oz in ${p.seconds_per_oz} seconds.`
+          : `Not calibrated. Uses the default of ${S.settings.seconds_per_oz} seconds per ounce.`)),
+        btn('Start', () => test(SECONDS, () => PumpSheet(id, true)), 'small.go')),
+        p.seconds_per_oz && h('div.line', h('div.grow', 'Go back to the default speed'),
+          btn('Clear', () => attempt(() => put('/pumps/' + id, { seconds_per_oz: null }), async () => { await load(); render(); redraw(); }), 'small')),
+        h('div.line', h('div.grow', h('b', 'Runs backwards'), h('small', 'Turn on if this one pump pulls instead of pours.')),
+          toggle(p.reverse, (on) => attempt(() => put('/pumps/' + id, { reverse: on }))))),
+      h('p.hint', { style: { marginTop: '12px' } }, 'To calibrate: prime the line, put a measuring glass under the spout, tap Start, then enter how many ounces came out.'),
+    ];
+  });
+}
+
+// ------------------------------------------------------------------- create
+
+function taskBox() {
+  const t = S.task;
+  if (!t || t.status !== 'running') return null;
+  return h('div.box.task', h('b', t.message), h('div.bar' + (t.total ? '' : '.busy'), h('i', { style: { width: t.total ? `${Math.max(6, (t.done / t.total) * 100)}%` : '30%' } })),
+    h('p.hint', { style: { marginTop: '8px' } }, 'Writing recipes and drawing each drink takes a few minutes. You can keep using Tipsy.'));
+}
+
+const draft = { request: '', count: 6, replace: false, name: '', amounts: {} };
+
+function Create() {
+  const hasKey = S.settings.has_api_key;
+  const busy = S.task && S.task.status === 'running';
+  const loaded = [...new Set(S.pumps.filter((p) => p.ingredient).map((p) => p.ingredient))];
+  const missingArt = S.drinks.filter((d) => !d.has_image).length;
+  const total = h('output');
+  const paintTotal = () => { total.textContent = oz(Object.values(draft.amounts).reduce((a, b) => a + b, 0)); };
+  paintTotal();
+
+  const write = () => attempt(() => post('/menu/generate', { request: draft.request, count: draft.count, replace: draft.replace }), (t) => { S.task = t; render(); });
+  const saveOwn = () => attempt(() => post('/drinks', {
+    name: draft.name, ingredients: Object.entries(draft.amounts).filter(([, v]) => v > 0).map(([name, v]) => ({ name, oz: v })),
+  }), async (drink) => {
+    draft.name = ''; draft.amounts = {};
+    if (hasKey) await post(`/drinks/${drink.id}/image`).catch(() => {});
+    await load(); S.tab = 'menu'; render(); toast(`${drink.name} is on the menu`);
+  });
+
+  return [
+    h('h1', 'Create'),
+    taskBox(),
+    h('h2', 'Ask the bartender'),
+    h('p.lead', 'Tipsy invents drinks from what is on your pumps and draws a picture of each one.'),
+    h('div.box',
+      h('label.f', h('span', 'Any requests?'),
+        h('textarea.in', { placeholder: 'Something citrusy and not too sweet', value: draft.request, oninput: (e) => { draft.request = e.target.value; } })),
+      h('div.line', { style: { marginTop: '12px' } }, h('div.grow', h('b', 'How many drinks')),
+        h('button.round', { onclick: () => { draft.count = Math.max(1, draft.count - 1); render(); }, 'aria-label': 'Fewer' }, icon('minus', 20)),
+        h('b', { style: { width: '28px', textAlign: 'center' } }, draft.count),
+        h('button.round', { onclick: () => { draft.count = Math.min(12, draft.count + 1); render(); }, 'aria-label': 'More' }, icon('plus', 20))),
+      h('div.line', h('div.grow', h('b', 'Replace the current menu'), h('small', 'Off adds the new drinks to what you have.')), toggle(draft.replace, (on) => { draft.replace = on; })),
+      h('div.actions', h('button.btn.go.wide', { disabled: !hasKey || busy || !loaded.length, onclick: write }, icon('spark', 20), busy ? 'Working on it' : 'Write me a menu')),
+      !hasKey && h('p.hint.warn', { style: { marginTop: '10px' } }, 'Add an OpenAI key under Settings to use the bartender.'),
+      hasKey && !loaded.length && h('p.hint.warn', { style: { marginTop: '10px' } }, 'Load your pumps under Bar first.')),
+
+    h('h2', 'Build your own'),
+    h('div.box',
+      h('label.f', h('span', 'Name'), h('input.in', { placeholder: 'Gin Rickey', value: draft.name, autocapitalize: 'words', oninput: (e) => { draft.name = e.target.value; } })),
+      loaded.length ? h('div', { style: { marginTop: '14px' } }, loaded.map((name) => {
+        const out = h('output', oz(draft.amounts[name] || 0));
+        return h('div.mix', h('b', name), out,
+          h('input', { type: 'range', min: 0, max: 4, step: 0.25, value: draft.amounts[name] || 0, 'aria-label': name,
+            oninput: (e) => { draft.amounts[name] = +e.target.value; out.textContent = oz(+e.target.value); paintTotal(); } }));
+      })) : h('p.hint', { style: { marginTop: '12px' } }, 'Load your pumps under Bar, then mix them here.'),
+      loaded.length && h('div.line', { style: { marginTop: '6px' } }, h('div.grow', h('b', 'Total')), total),
+      h('div.actions', h('button.btn.wide', { disabled: !loaded.length, onclick: saveOwn }, 'Save drink'))),
+
+    hasKey && missingArt > 0 && [
+      h('h2', 'Pictures'),
+      h('div.box', h('div.line', h('div.grow', h('b', `${missingArt} ${missingArt === 1 ? 'drink has' : 'drinks have'} no picture`), h('small', 'Tipsy can draw them.')),
+        h('button.btn.small', { disabled: busy, onclick: () => attempt(() => post('/menu/draw-missing'), (t) => { S.task = t.kind ? t : S.task; render(); }) }, 'Draw'))),
+    ],
+  ];
+}
+
+// ----------------------------------------------------------------- settings
+
+function keyBox(onSaved) {
+  const input = h('input.in', { type: 'password', placeholder: S.settings.has_api_key ? `Saved key ending ${S.settings.api_key_hint}` : 'sk-…', autocomplete: 'off' });
+  const result = h('p.hint', { style: { marginTop: '10px' } });
+  const check = () => attempt(() => post('/ai/check'), (m) => { result.textContent = `Key works. Recipes use ${m.chat_model || 'no model found'}, pictures use ${m.image_model || 'no model found'}.`; });
+  return h('div.box',
+    h('label.f', h('span', 'OpenAI API key'), input, h('small', 'Used to invent recipes and draw drinks. It stays on your Tipsy.')),
+    h('div.actions',
+      btn('Save key', () => { if (!input.value.trim()) return toast('Paste your key first.', true);
+        attempt(() => put('/settings', { openai_api_key: input.value.trim() }), async (s) => { S.settings = s; input.value = ''; input.placeholder = `Saved key ending ${s.api_key_hint}`; toast('Key saved'); await check(); if (onSaved) onSaved(); }); }, 'go'),
+      S.settings.has_api_key && btn('Test key', check)),
+    result);
+}
+
+function Settings() {
+  const s = S.settings;
+  const number = (key, label, help, step, min, max) => h('div.line', h('div.grow', h('b', label), h('small', help)),
+    h('input.in', { type: 'number', value: s[key], step, min, max, inputmode: 'decimal', 'aria-label': label,
+      onchange: (e) => attempt(() => put('/settings', { [key]: e.target.value }), (r) => { S.settings = r; toast('Saved'); }) }));
+  const text = (key, label, placeholder) => h('label.f', h('span', label), h('input.in', { value: s[key], placeholder, autocomplete: 'off', autocapitalize: 'off',
+    onchange: (e) => attempt(() => put('/settings', { [key]: e.target.value }), (r) => { S.settings = r; toast('Saved'); }) }));
+  const power = (label, action) => { let armed = false; const el = btn(label, () => {
+    if (!armed) { armed = true; el.textContent = 'Tap again to confirm'; el.classList.add('stop'); return; }
+    attempt(() => post('/system/' + action), () => toast(action === 'restart' ? 'Restarting Tipsy' : 'Shutting down'));
+  }); return el; };
+
+  return [
+    h('h1', 'Settings'),
+    h('h2', 'Bartender'),
+    keyBox(() => render()),
+    h('details', { style: { marginTop: '10px' } }, h('summary.hint', 'Choose the AI models yourself'),
+      h('div.box', h('p.hint', 'Leave these blank and Tipsy picks current models for your key.'),
+        text('chat_model', 'Recipe model', 'Automatic'), text('image_model', 'Picture model', 'Automatic'))),
+
+    h('h2', 'Pouring'),
+    h('div.box',
+      number('seconds_per_oz', 'Seconds per ounce', 'For pumps you have not calibrated.', 0.5, 0.5, 60),
+      number('max_pumps_at_once', 'Pumps at once', 'Lower this if your power supply struggles.', 1, 1, 12),
+      number('retraction_seconds', 'Pull back after pouring', 'Seconds of reverse to stop drips. 0 is off.', 0.1, 0, 5),
+      h('div.line', h('div.grow', h('b', 'Reverse all pumps'), h('small', 'Turn on if every pump pulls instead of pours.')),
+        toggle(s.invert_direction, (on) => attempt(() => put('/settings', { invert_direction: on }), (r) => { S.settings = r; })))),
+
+    h('h2', 'Wi-Fi'),
+    h('div.box',
+      h('div.line', wifiBars(S.wifi.connected ? 90 : 0), h('div.grow', h('b', S.wifi.hotspot ? 'Setup hotspot' : S.wifi.ssid || (S.wifi.connected ? 'Wired network' : 'Not connected')), h('small', S.wifi.ip)),
+        btn('Change', () => WifiSheet(), 'small')),
+      h('div.line', h('div.grow', h('b', 'Open a hotspot when offline'), h('small', 'If Tipsy starts with no network it broadcasts Tipsy-Setup so you can reach it.')),
+        toggle(s.hotspot_fallback, (on) => attempt(() => put('/settings', { hotspot_fallback: on }), (r) => { S.settings = r; })))),
+
+    h('h2', 'Machine'),
+    h('div.actions',
+      btn('Run setup again', () => attempt(() => put('/settings', { setup_complete: false }), (r) => { S.settings = r; S.step = 0; render(); })),
+      power('Restart', 'restart'), power('Shut down', 'shutdown')),
+  ];
+}
+
+function networkList(onJoined) {
+  const box = h('div.box', h('p.hint', 'Looking for networks…'));
+  const scan = () => attempt(() => get('/wifi/scan'), (nets) => {
+    box.replaceChildren(...(nets.length ? nets.map((net) => h('button.net', { onclick: () => choose(net) },
+      wifiBars(net.signal), h('span.grow', net.ssid), net.active ? h('small', 'Connected') : net.secure && icon('lock', 18))) : [h('p.hint', 'No networks in range.')]),
+      h('div.actions', btn('Scan again', scan, 'small.quiet')));
+  });
+  const join = (ssid, password) => {
+    box.replaceChildren(h('p', h('b', `Joining ${ssid}`)), h('p.hint', 'If your phone is on a different network, switch it to this one and scan the QR code on Tipsy again.'));
+    attempt(() => post('/wifi/connect', { ssid, password }), async (state) => { S.wifi = state; toast(`Tipsy is on ${ssid}`); onJoined(); }).then((ok) => { if (!ok) scan(); });
+  };
+  const choose = (net) => {
+    if (net.active) return toast(`Already on ${net.ssid}`);
+    if (!net.secure) return join(net.ssid, '');
+    const input = h('input.in', { type: 'text', placeholder: 'Wi-Fi password', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: false });
+    box.replaceChildren(h('label.f', h('span', `Password for ${net.ssid}`), input),
+      h('div.actions.split', btn('Back', scan), btn('Join', () => (input.value.length < 8 ? toast('Wi-Fi passwords have at least 8 characters.', true) : join(net.ssid, input.value)), 'go')));
+    input.focus();
+  };
+  scan();
+  return box;
+}
+
+function WifiSheet() {
+  sheet((close) => [h('h1', 'Wi-Fi'), h('p.lead', { style: { textAlign: 'center' } }, 'Choose the network Tipsy should use.'), networkList(() => { close(); render(); })]);
+}
+
+// -------------------------------------------------------------------- setup
+
+function Setup() {
+  const steps = ['welcome', ...(S.wifi.hotspot ? ['wifi'] : []), 'key', 'pumps', 'prime', 'menu'];
+  S.step = Math.min(S.step, steps.length - 1);
+  const next = () => { S.step += 1; render(); scrollTo(0, 0); };
+  const back = S.step > 0 && btn('Back', () => { S.step -= 1; render(); }, 'quiet');
+  const finish = () => attempt(() => put('/settings', { setup_complete: true }), (r) => { S.settings = r; S.tab = 'menu'; render(); });
+  const loaded = S.pumps.filter((p) => p.ingredient).length;
+  const body = {
+    welcome: () => [
+      h('h1', 'Let’s stock your bar'),
+      h('p.lead', 'Four short steps: tell Tipsy what is on each pump, fill the tubes, and pick a menu. It takes about five minutes.'),
+      h('div.actions', btn('Start', next, 'go.wide')),
+      h('div.actions', btn('Skip setup', finish, 'quiet.wide')),
+    ],
+    wifi: () => [
+      h('h1', 'Put Tipsy on your Wi-Fi'),
+      h('p.lead', 'Right now your phone is talking to Tipsy’s own setup network. Pick your home network so Tipsy can reach the bartender.'),
+      networkList(next),
+      h('div.actions.split', back, btn('Skip', next)),
+    ],
+    key: () => [
+      h('h1', 'Add a bartender'),
+      h('p.lead', 'With an OpenAI key, Tipsy invents drinks from your bottles and draws them. Without one you can still add recipes by hand.'),
+      keyBox(() => render()),
+      h('div.actions.split', back, btn(S.settings.has_api_key ? 'Next' : 'Skip for now', next, S.settings.has_api_key ? 'go' : '')),
+    ],
+    pumps: () => [
+      h('h1', 'What is on each pump?'),
+      h('p.lead', 'Type the ingredient each tube is sitting in. Leave unused pumps empty.'),
+      h('div.box', pumpRows()),
+      h('div.actions.split', back, h('button.btn.go', { disabled: !loaded, onclick: next }, loaded ? `Next, ${loaded} loaded` : 'Load at least one')),
+    ],
+    prime: () => [
+      h('h1', 'Fill the tubes'),
+      h('p.lead', 'Put a glass under the spout. Each loaded pump runs for 6 seconds so the first drink is not short. Run it again if a tube is still empty.'),
+      h('div.actions', btn('Prime the lines', () => attempt(() => post('/pumps/run', { kind: 'prime', pumps: 'loaded', seconds: 6 }), onJob), 'go.wide')),
+      h('div.actions.split', back, btn('Next', next)),
+    ],
+    menu: () => [
+      h('h1', 'Pick a menu'),
+      taskBox(),
+      h('p.lead', S.drinks.length ? `Tipsy has ${S.drinks.length} drinks. Keep them, or have the bartender write a fresh menu for your bottles.` : 'Have the bartender write a menu for your bottles, or add your own drinks later.'),
+      h('div.actions', h('button.btn.wide', { disabled: !S.settings.has_api_key || (S.task && S.task.status === 'running'),
+        onclick: () => attempt(() => post('/menu/generate', { count: 6, replace: true }), (t) => { S.task = t; render(); }) }, icon('spark', 20), 'Write me a new menu')),
+      !S.settings.has_api_key && h('p.hint', { style: { marginTop: '8px' } }, 'Needs an OpenAI key. You can add one later under Settings.'),
+      h('div.actions', btn('Finish setup', finish, 'go.wide')),
+      h('div.actions', back),
+    ],
+  }[steps[S.step]]();
+  return h('div.setup', h('div.dots', steps.map((_, i) => h('i' + (i <= S.step ? '.on' : '')))), body);
+}
+
+// -------------------------------------------------------------------- shell
+
+const TABS = [['menu', 'Menu', 'glass', Menu], ['bar', 'Bar', 'bottle', Bar], ['create', 'Create', 'spark', Create], ['settings', 'Settings', 'gear', Settings]];
+
+function go(tab) { S.tab = tab; render(); scrollTo(0, 0); }
+
+function render() {
+  const setup = !S.settings.setup_complete;
+  tabsEl.classList.toggle('hidden', setup);
+  tabsEl.replaceChildren(...TABS.map(([key, label, glyph]) => h('button' + (S.tab === key ? '.on' : ''), { onclick: () => go(key), 'aria-current': S.tab === key ? 'page' : null }, icon(glyph, 24), label)));
+  const view = setup ? Setup() : TABS.find((t) => t[0] === S.tab)[3]();
+  main.replaceChildren(...[view].flat(Infinity).filter(Boolean));
+}
+
+async function boot() {
+  try {
+    await load();
+    S.ingredients = await get('/ingredients');
+  } catch {
+    main.replaceChildren(h('div.blank', h('p', 'Looking for Tipsy…')));
+    return setTimeout(boot, 2000);
+  }
+  render();
+  listen(async (state) => {
+    const taskKey = state.task ? state.task.kind + state.task.status + state.task.done + state.task.message : '';
+    const changed = state.version !== S.version || taskKey !== S.seenTask;
+    if (state.task && taskKey !== S.seenTask && S.seenTask) {
+      if (state.task.status === 'error') toast(state.task.error, true);
+      if (state.task.status === 'done') toast(state.task.kind === 'menu' ? 'Your new menu is ready' : 'Pictures are ready');
+    }
+    S.seenTask = taskKey;
+    if (changed) {
+      await load().catch(() => {});
+      S.task = state.task;
+      if (typing()) S.stale = true; else render();
+    }
+    onJob(state.job);
+  }, (online) => { statusEl.textContent = online ? (S.simulated ? 'Connected, pumps simulated' : 'Connected') : 'Reconnecting'; statusEl.classList.toggle('off', !online); });
+}
+boot();
