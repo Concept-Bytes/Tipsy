@@ -52,6 +52,9 @@ engine.on_change = _job_changed
 async def lifespan(app: FastAPI):
     store.bootstrap()
     hardware.setup()
+    if hardware.status()['fixable']:
+        # On a Pi with no working pump library: try to fix it without being asked.
+        threading.Thread(target=lambda: (hardware.repair(), touch()), daemon=True).start()
     threading.Thread(target=images.warm_cache, args=([d['id'] for d in store.get_drinks()],), daemon=True).start()
     fallback = asyncio.create_task(_hotspot_fallback())
     checker = asyncio.create_task(_update_checker())
@@ -108,6 +111,7 @@ def full_state() -> dict:
         'job': engine.snapshot(),
         'task': _task,
         'simulated': hardware.SIMULATED,
+        'hardware': hardware.status(),
         'update': updater.status(),
     }
 
@@ -432,6 +436,24 @@ def qr(kind: str = 'app'):
     buffer = io.BytesIO()
     code.make_image(image_factory=qrcode.image.svg.SvgPathImage).save(buffer)
     return Response(buffer.getvalue(), media_type='image/svg+xml', headers={'Cache-Control': 'no-cache'})
+
+
+# ----------------------------------------------------------------- hardware
+
+def _repair_pumps() -> None:
+    def progress(message):
+        _task['message'] = message
+        touch()
+    if not hardware.repair(progress):
+        raise RuntimeError(hardware.REASON or 'The pumps could not be connected.')
+    _task['message'] = 'Pumps are connected'
+
+
+@app.post('/api/hardware/repair')
+def repair_pumps():
+    if engine.busy():
+        fail(409, 'Wait for the pour to finish first.')
+    return _start_task('repair', 'Checking the pumps', _repair_pumps)
 
 
 # ------------------------------------------------------------------ updates

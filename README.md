@@ -152,8 +152,10 @@ Environment variables: `TIPSY_PORT` (default 8000), `TIPSY_DATA_DIR`,
 
 - **Screen is blank after boot**: check the service with `journalctl -u tipsy -f`, and
   that the Pi boots to the desktop with auto-login.
-- **Pumps do nothing**: if the top of the phone page says "pumps simulated", the GPIO
-  library is missing. Run the installer again.
+- **Pumps do nothing**: on a Pi, Tipsy notices when its pump library is missing or is
+  the old `RPi.GPIO` that cannot drive a Pi 5, installs `rpi-lgpio` by itself at
+  startup and switches to real pumps. If that fails (usually no Wi-Fi yet), Settings
+  shows **Fix pumps** with the reason; tap it to try again.
 - **Wi-Fi list is empty or joining fails**: Tipsy uses NetworkManager (`nmcli`). Run
   the installer again to restore its permission to manage networks.
 - **The bartender fails**: use **Test key** in Settings. The message from OpenAI is
