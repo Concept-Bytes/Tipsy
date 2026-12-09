@@ -1,12 +1,7 @@
-# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
-*$py.class
-
-# Environment
+.pytest_cache/
+venv/
 .env
-
-# App-specific files
-cocktails.json
-pump_config.json
-drink_logos/
+# Your bar: settings, pumps, drinks and artwork live here.
+data/

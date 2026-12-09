@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Tipsy</title>
+<link rel="icon" href="/shared/icon.svg">
+<link rel="preload" href="/shared/fonts/caprasimo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="kiosk.css">
+</head>
+<body>
+<div id="stage">
+  <div id="view"></div>
+  <svg id="ring" viewBox="0 0 720 720" aria-hidden="true">
+    <circle class="glow" cx="360" cy="360" r="343"/>
+    <circle class="tube" cx="360" cy="360" r="343"/>
+    <circle class="core" cx="360" cy="360" r="343"/>
+    <circle class="fill" cx="360" cy="360" r="343" transform="rotate(-90 360 360)"/>
+  </svg>
+  <div id="toast" role="status"></div>
+</div>
+<script type="module" src="kiosk.js"></script>
+</body>
+</html>
