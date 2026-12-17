@@ -148,10 +148,12 @@ def run() -> dict:
 
     # 2. Is Tipsy driving real pins?
     if not status['simulated']:
-        add('Pump mode', 'ok', 'Real pumps. Tipsy has claimed all 24 pump pins.')
-    elif status['forced'] and on_pi:
-        add('Pump mode', 'fail', 'Simulated on purpose: TIPSY_SIMULATE is set.',
-            'Remove TIPSY_SIMULATE from the service or shell that starts Tipsy, then restart it.')
+        stuck = hardware.blocked()
+        if stuck:
+            add('Pump mode', 'warn', f'Real pumps, but pump {", ".join(map(str, stuck))} cannot be used: {next(iter(stuck.values()))}.',
+                'Something on the Pi holds those pins. See the checks below, turn it off in raspi-config and reboot. The other pumps work.')
+        else:
+            add('Pump mode', 'ok', 'Real pumps. Tipsy has claimed all 24 pump pins.')
     elif on_pi:
         add('Pump mode', 'fail', f'Simulated. {status["reason"]}', 'Tap Fix pumps. It needs Wi-Fi.')
     else:

@@ -146,7 +146,8 @@ On first start Tipsy fills it from `seed/`, or from an old `pump_config.json`,
 `cocktails.json`, `drink_logos/` and `.env` if you are upgrading from Tipsy 1.
 
 Environment variables: `TIPSY_PORT` (default 8000), `TIPSY_DATA_DIR`,
-`TIPSY_SIMULATE=1` to force simulated pumps, `TIPSY_LOG=DEBUG` for verbose logs.
+`TIPSY_LOG=DEBUG` for verbose logs. Nothing can force simulated pumps: a Pi always
+drives its real pumps, and a computer without GPIO pins always simulates them.
 
 ## Troubleshooting
 

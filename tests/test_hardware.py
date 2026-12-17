@@ -9,20 +9,23 @@ from tipsy import hardware
 STUB = '''
 BCM, OUT, LOW, HIGH = 11, 0, 0, 1
 calls = []
+busy = {busy}
 def setwarnings(flag): pass
 def setmode(mode): pass
-def setup(pin, direction, initial=LOW): {setup_body}
+def setup(pin, direction, initial=LOW):
+    if pin in busy: raise RuntimeError('GPIO busy')
+    {setup_body}
 def output(pin, level): calls.append((pin, level))
 def cleanup(): pass
 '''
 
 
-def write_library(folder, broken=False):
+def write_library(folder, broken=False, busy=()):
     pkg = folder / 'RPi'
     pkg.mkdir(exist_ok=True)
     (pkg / '__init__.py').write_text('')
     body = "raise RuntimeError('Cannot determine SOC peripheral base address')" if broken else 'pass'
-    (pkg / 'GPIO.py').write_text(STUB.format(setup_body=body))
+    (pkg / 'GPIO.py').write_text(STUB.format(setup_body=body, busy=set(busy) or 'set()'))
 
 
 @pytest.fixture
@@ -86,3 +89,23 @@ def test_a_laptop_is_never_repaired(monkeypatch):
     monkeypatch.setattr(hardware, 'on_pi', lambda: False)
     monkeypatch.setattr(hardware, '_pip', lambda *a: pytest.fail('pip must not run off a Pi'))
     assert hardware.repair() is False and hardware.status()['fixable'] is False
+
+
+def test_the_old_simulate_variable_is_ignored_on_a_pi(pi, monkeypatch):
+    """A Pi that still has TIPSY_SIMULATE=1 in its service must run real pumps."""
+    monkeypatch.setenv('TIPSY_SIMULATE', '1')
+    write_library(pi)
+    assert hardware.connect() is True
+    assert hardware.status() == {'simulated': False, 'on_pi': True, 'forced': False, 'reason': '', 'fixable': False}
+
+
+def test_one_pump_with_busy_pins_does_not_take_the_others_down(pi):
+    """The serial console holds GPIO 14/15 (pump 12). Pumps 1 to 11 must still run."""
+    write_library(pi, busy={14, 15})
+    assert hardware.connect() is True
+    assert list(hardware.blocked()) == [12]
+    hardware.forward(0)
+    assert sys.modules['RPi.GPIO'].calls[-2:] == [(17, 1), (4, 0)]
+    with pytest.raises(RuntimeError, match='Pump 12 cannot run'):
+        hardware.forward(11)
+    hardware.stop_all()                                               # never raises

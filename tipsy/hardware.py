@@ -3,16 +3,16 @@
 Uses the RPi.GPIO API. On a Raspberry Pi 5 that API is provided by the
 `rpi-lgpio` package (the original RPi.GPIO does not support the Pi 5).
 
-When no working GPIO library is available, pumps are simulated so the app
-still runs. On a Raspberry Pi that is treated as a fault Tipsy can fix
-itself: `repair()` installs the right library and switches to real pumps
-without a restart. Off a Pi (a laptop) simulation is simply how it runs.
+Pumps are simulated only when there is no working GPIO library, which is
+how Tipsy runs on a laptop. On a Raspberry Pi that is treated as a fault
+Tipsy can fix itself: `repair()` installs the right library and switches to
+real pumps without a restart. No setting or environment variable can force
+simulation: a Pi always tries to drive its real pumps.
 """
 from __future__ import annotations
 
 import importlib
 import logging
-import os
 import subprocess
 import sys
 import threading
@@ -22,7 +22,8 @@ from .store import PUMP_PINS
 
 logger = logging.getLogger('tipsy.hardware')
 
-FORCED = os.getenv('TIPSY_SIMULATE', '').lower() in ('1', 'true', 'yes')
+# Only the test suite sets this, so tests can never run real pumps.
+FORCED = False
 
 GPIO = None
 SIMULATED = True
@@ -30,6 +31,7 @@ REASON = ''                 # why pumps are simulated, in plain words
 _ready = False
 _lock = threading.RLock()
 _state = ['off'] * len(PUMP_PINS)   # what each pump is doing, for the UI and tests
+_blocked: dict[int, str] = {}       # pump index -> why its pins could not be claimed
 
 
 def on_pi() -> bool:
@@ -47,11 +49,25 @@ def _forget_modules() -> None:
 
 
 def _claim_pins(gpio) -> None:
+    """Claim each pump's two pins. A pump whose pins are held by something else
+    (the serial console on GPIO 14/15, say) is set aside so the rest still work."""
     gpio.setwarnings(False)
     gpio.setmode(gpio.BCM)
-    for ia, ib in PUMP_PINS:
-        gpio.setup(ia, gpio.OUT, initial=gpio.LOW)
-        gpio.setup(ib, gpio.OUT, initial=gpio.LOW)
+    _blocked.clear()
+    for index, (ia, ib) in enumerate(PUMP_PINS):
+        try:
+            gpio.setup(ia, gpio.OUT, initial=gpio.LOW)
+            gpio.setup(ib, gpio.OUT, initial=gpio.LOW)
+        except Exception as exc:
+            _blocked[index] = f'{type(exc).__name__}: {exc}'
+            logger.warning('Pump %d cannot be used: GPIO%d/GPIO%d %s', index + 1, ia, ib, _blocked[index])
+    if len(_blocked) == len(PUMP_PINS):
+        raise RuntimeError(next(iter(_blocked.values())))
+
+
+def blocked() -> dict[int, str]:
+    """Pumps (numbered from 1) whose pins could not be claimed, with the reason."""
+    return {index + 1: reason for index, reason in _blocked.items()}
 
 
 def connect() -> bool:
@@ -61,7 +77,7 @@ def connect() -> bool:
     with _lock:
         _ready = True
         if FORCED:
-            GPIO, SIMULATED, REASON = None, True, 'Simulation is switched on with TIPSY_SIMULATE.'
+            GPIO, SIMULATED, REASON = None, True, 'Simulation is switched on for testing.'
             return False
         try:
             _forget_modules()
@@ -132,6 +148,11 @@ def _drive(index: int, a: bool, b: bool, label: str) -> None:
     if SIMULATED:
         logger.debug('pump %d %s', index + 1, label)
         return
+    if index in _blocked:
+        if label == 'off':
+            return
+        _state[index] = 'off'
+        raise RuntimeError(f'Pump {index + 1} cannot run: its pins are in use by the Pi ({_blocked[index]}). Run the pump check.')
     GPIO.output(ia, GPIO.HIGH if a else GPIO.LOW)
     GPIO.output(ib, GPIO.HIGH if b else GPIO.LOW)
 
