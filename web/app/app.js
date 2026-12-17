@@ -384,6 +384,10 @@ function Settings() {
       h('div.line', h('div.grow', h('b', 'Open a hotspot when offline'), h('small', 'If Tipsy starts with no network it broadcasts Tipsy-Setup so you can reach it.')),
         toggle(s.hotspot_fallback, (on) => attempt(() => put('/settings', { hotspot_fallback: on }), (r) => { S.settings = r; })))),
 
+    h('h2', 'Pump check'),
+    h('div.box', h('div.line', h('div.grow', h('b', 'Pumps not running?'), h('small', 'Checks the pump library, pin access, Pi settings that steal pump pins, and recent errors.')),
+      btn('Run check', () => PumpCheck(), 'small.go'))),
+
     h('h2', 'Software'),
     updateBox(),
 
@@ -402,6 +406,38 @@ function pumpFault() {
   if (busy) return h('div.box.task', h('b', S.task.message), h('div.bar.busy', h('i')));
   return h('div.box', h('div.line', h('div.grow', h('b.warn', 'Pumps are not connected'), h('small', hw.reason)),
     btn('Fix pumps', () => attempt(() => post('/hardware/repair'), (t) => { S.task = t; render(); }), 'small.go')));
+}
+
+function copyText(text) {
+  const done = () => toast('Report copied');
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(done);
+  // Tipsy is served over plain http, where the clipboard API is off: use a hidden text box.
+  const box = h('textarea', { value: text, style: { position: 'fixed', opacity: 0 } });
+  document.body.append(box);
+  box.select();
+  const ok = document.execCommand('copy');
+  box.remove();
+  if (ok) done(); else toast('Press and hold the report to copy it.', true);
+}
+
+function PumpCheck() {
+  let report = null, title = 'Pump check', busy = 'Checking the pumps…';
+  const load = (request, heading, redraw) => { busy = heading === 'Signal test' ? 'Pulsing each pump…' : 'Checking the pumps…'; report = null; if (redraw) redraw();
+    return attempt(request).then((r) => { report = r || { headline: 'The check could not run', checks: [], text: '' }; title = heading; busy = ''; if (redraw) redraw(); }); };
+  let started = false;
+  sheet((close, redraw) => {
+    if (!started) { started = true; load(() => get('/diagnostics'), 'Pump check', redraw); }
+    if (!report) return [h('h1', title), h('div.box.task', h('b', busy), h('div.bar.busy', h('i')))];
+    return [
+      h('h1', title),
+      h('p.real' + (report.fails ? '.warn' : ''), report.headline),
+      h('div.box', report.checks.map((c) => h('div.line.check', h('span.state.' + c.status), h('div.grow', h('b', c.name), h('small', c.detail), c.fix && h('small.fix', c.fix))))),
+      h('div.actions.split', btn('Copy report', () => copyText(report.text)), btn('Run again', () => load(() => get('/diagnostics'), 'Pump check', redraw))),
+      h('div.box', h('div.line', h('div.grow', h('b', 'Signal test'), h('small', 'Switches each pump on for a moment and reads the pins back. Pumps twitch and may drip, so put a glass under the spout.')),
+        btn('Test', () => load(() => post('/diagnostics/signals'), 'Signal test', redraw), 'small'))),
+      h('textarea.in.report', { readOnly: true, value: report.text, rows: 6, 'aria-label': 'Report text' }),
+    ];
+  });
 }
 
 function updateBox() {

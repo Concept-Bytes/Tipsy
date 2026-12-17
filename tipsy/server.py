@@ -16,7 +16,7 @@ from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, hardware, images, store, updater, wifi
+from . import ai, diagnostics, hardware, images, store, updater, wifi
 from .engine import Busy, CannotPour, engine
 
 logger = logging.getLogger('tipsy.server')
@@ -50,6 +50,7 @@ engine.on_change = _job_changed
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    diagnostics.capture_logs()
     store.bootstrap()
     hardware.setup()
     if hardware.status()['fixable']:
@@ -454,6 +455,18 @@ def repair_pumps():
     if engine.busy():
         fail(409, 'Wait for the pour to finish first.')
     return _start_task('repair', 'Checking the pumps', _repair_pumps)
+
+
+@app.get('/api/diagnostics')
+def pump_check():
+    return diagnostics.run()
+
+
+@app.post('/api/diagnostics/signals')
+def pump_signals():
+    if engine.busy():
+        fail(409, 'Wait for the pour to finish first.')
+    return diagnostics.signal_test()
 
 
 # ------------------------------------------------------------------ updates

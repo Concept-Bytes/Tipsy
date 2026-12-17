@@ -173,3 +173,8 @@ body { display: grid; place-items: center; }
 #toast { position: absolute; left: 50%; top: 64px; z-index: 30; transform: translate(-50%, -160px); max-width: 420px; padding: 14px 26px; border-radius: 30px; background: var(--bone); color: #1a0a00; font-size: 21px; font-weight: 600; text-align: center; transition: transform .4s var(--spring); pointer-events: none; }
 #toast.show { transform: translate(-50%, 0); }
 #toast.bad { background: var(--stop); color: #fff; }
+
+/* pump check */
+.row small.s-ok { color: var(--mint); } .row small.s-fail { color: var(--stop); font-weight: 700; } .row small.s-warn { color: var(--citrus); }
+.note.small { font-size: 20px; max-width: 450px; max-height: 250px; overflow-y: auto; overflow-wrap: anywhere; }
+.note.fix { color: var(--citrus); }
