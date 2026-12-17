@@ -1,4 +1,4 @@
-import os
+from tipsy import hardware
 
 # Never drive real pumps from the test suite, even when it is run on the Pi.
-os.environ["TIPSY_SIMULATE"] = "1"
+hardware.FORCED = True
