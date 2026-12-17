@@ -312,6 +312,7 @@ function Settings() {
       row(() => Confirm('Empty lines', 'Each loaded pump runs backwards for 10 seconds, sending what is in the tubes back to the bottles.', 'clean', 10), icon('drop', 30), h('span.grow', 'Empty lines')),
       row(() => Confirm('Flush with water', 'Put every intake tube in warm water and a large glass under the spout. Each loaded pump runs for 15 seconds.', 'flush', 15), icon('drop', 30), h('span.grow', 'Flush with water')),
       row(Speed, icon('glass', 30), h('span.grow', 'Pour speed'), h('small', `${S.settings.seconds_per_oz} s per oz`)),
+      row(() => PumpCheck(), icon('check', 30), h('span.grow', 'Pump check')),
       row(() => Update(), icon('spark', 30), h('span.grow', 'Update'), h('small' + (S.update.available ? '.new' : ''), S.update.available ? 'Available' : '')),
       row(Power, icon('power', 30), h('span.grow', 'Power')),
     ),
@@ -363,6 +364,25 @@ async function Update(checkNow) {
     [h('p.big', u.supported === false ? 'Not available' : u.error ? 'Could not check' : 'Up to date'),
       (u.error || u.supported === false) && h('p.note', u.error || 'Updates need Tipsy to be installed with git clone.')],
     [pill('Back', Settings), h('button.pill.go', { disabled: u.supported === false, onclick: () => Update(true) }, 'Check now')]);
+}
+
+async function PumpCheck(signals) {
+  page('check', signals ? 'Signal test' : 'Pump check', signals ? 'Pulsing each pump' : 'Checking', [h('div.spinner')], []);
+  const report = await attempt(() => (signals ? post('/diagnostics/signals') : get('/diagnostics')));
+  if (S.current !== 'check') return;
+  if (!report) return Settings();
+  const words = { ok: 'OK', fail: 'Problem', warn: 'Warning', info: '' };
+  const order = ['fail', 'warn', 'ok', 'info'];   // problems first
+  const list = () => page('check', signals ? 'Signal test' : 'Pump check', report.headline,
+    h('div.rows', [...report.checks].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status)).map((c) => h('button.row' + (c.status === 'fail' ? '.on' : ''), { onclick: () => detail(c) },
+      h('span.grow', c.name), h('small.s-' + c.status, words[c.status])))),
+    [pill('Back', Settings), signals ? pill('Again', () => PumpCheck(true)) : pill('Test signals', () => Confirm2())]);
+  const detail = (c) => page('check', c.name.length > 16 ? 'Detail' : c.name, null,
+    [h('p.note.small', c.detail), c.fix && h('p.note.small.fix', c.fix)], pill('Back', list));
+  const Confirm2 = () => page('check', 'Signal test', null,
+    [h('p.note', 'Each pump switches on for a moment while Tipsy reads the pins back. Pumps twitch and may drip. Put a glass under the spout.')],
+    [pill('Back', list), pill('Start', () => PumpCheck(true), 'go')]);
+  list();
 }
 
 function FixPumps() {
@@ -584,7 +604,7 @@ async function boot() {
   if (S.settings.setup_complete) Home(); else Welcome();
   listen(async (state) => {
     if (state.version !== S.version) {
-      const quiet = ['keys', 'joining', 'measure', 'hotspot', 'job', 'result', 'update', 'updating', 'fix'];
+      const quiet = ['keys', 'joining', 'measure', 'hotspot', 'job', 'result', 'update', 'updating', 'fix', 'check'];
       await load().catch(() => {});
       if (S.rerender && !quiet.includes(S.current)) S.rerender();
     }

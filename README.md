@@ -150,6 +150,18 @@ Environment variables: `TIPSY_PORT` (default 8000), `TIPSY_DATA_DIR`,
 
 ## Troubleshooting
 
+**Pump check.** Settings on either screen has a Pump check. It reports whether Tipsy
+is driving real pins, which GPIO library is installed, whether Tipsy may open the GPIO
+devices, whether another program (such as an old Tipsy 1 still starting at boot) holds
+the pins, whether SPI, Serial, 1-Wire or an audio overlay has taken pump pins, how each
+pin is set up, and recent errors. **Copy report** gives it as text. The **signal test**
+pulses each pump and reads the pins back: if it passes and a pump still does not move,
+the fault is pump power, the board or the plug. From a shell: `python -m tipsy.diagnostics`
+
+Plain GPIO needs nothing enabled in `raspi-config`. The opposite matters: SPI takes the
+pins for pumps 3, 4 and 9, the serial port takes pump 12, and 1-Wire takes pump 1, so
+those must be off under Interface Options.
+
 - **Screen is blank after boot**: check the service with `journalctl -u tipsy -f`, and
   that the Pi boots to the desktop with auto-login.
 - **Pumps do nothing**: on a Pi, Tipsy notices when its pump library is missing or is
