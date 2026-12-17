@@ -8,7 +8,7 @@ const toastEl = document.getElementById('toast');
 const RING = 2156;   // circumference of the ring, r = 343
 
 const S = {
-  drinks: [], pumps: [], settings: {}, wifi: {}, url: '', update: {}, task: null,
+  drinks: [], pumps: [], settings: {}, wifi: {}, url: '', update: {}, hardware: {}, task: null,
   version: -1, job: null, jobAt: 0, seenJob: null,
   index: 0,            // which drink the carousel is on
   current: '',         // name of the screen being shown
@@ -70,7 +70,7 @@ addEventListener('pointerdown', bump, true);
 
 async function load() {
   const [state, drinks, pumps] = await Promise.all([get('/state'), get('/drinks'), get('/pumps')]);
-  Object.assign(S, { drinks, pumps, settings: state.settings, wifi: state.wifi, url: state.url, version: state.version, update: state.update || {}, task: state.task });
+  Object.assign(S, { drinks, pumps, settings: state.settings, wifi: state.wifi, url: state.url, version: state.version, update: state.update || {}, hardware: state.hardware || {}, task: state.task });
   if (S.index >= drinks.length) S.index = 0;
 }
 
@@ -304,6 +304,7 @@ function Settings() {
   const wifi = S.wifi;
   page('settings', 'Settings', null,
     h('div.rows',
+      S.hardware.fixable && h('button.row.on', { onclick: FixPumps }, icon('bottle', 30), h('span.grow', 'Fix pumps'), h('small.new', 'Offline')),
       row(() => Wifi(), wifiBars(wifi.connected ? 90 : 0, 30), h('span.grow', 'Wi-Fi'), h('small', wifi.hotspot ? 'Setup hotspot' : wifi.ssid || (wifi.connected ? 'Wired' : 'Not connected'))),
       row(() => PhoneQR(), icon('phone', 30), h('span.grow', 'Phone app')),
       row(Pumps, icon('bottle', 30), h('span.grow', 'Pumps'), h('small', `${S.pumps.filter((p) => p.ingredient).length} loaded`)),
@@ -364,13 +365,20 @@ async function Update(checkNow) {
     [pill('Back', Settings), h('button.pill.go', { disabled: u.supported === false, onclick: () => Update(true) }, 'Check now')]);
 }
 
+function FixPumps() {
+  page('fix', 'Fix pumps', null,
+    [h('p.note', S.hardware.reason || 'The pumps are not connected.'), h('p.note', 'Tipsy can install what is missing. It needs Wi-Fi.')],
+    [pill('Back', Settings), pill('Fix', () => attempt(() => post('/hardware/repair'), (t) => { S.task = t; Updating(); }), 'go')]);
+}
+
 function Updating() {
   const t = S.task || {};
-  if (t.status === 'error') { toast(t.error, true); return Update(); }
+  const fixing = t.kind === 'repair';
+  if (t.status === 'error') { toast(t.error, true); return fixing ? FixPumps() : Update(); }
   const key = t.status + t.message;
   if (S.current === 'updating' && Updating.key === key) return;
   Updating.key = key;
-  page('updating', t.status === 'done' ? 'Updated' : 'Updating', t.status === 'done' ? null : 'Do not switch Tipsy off', [t.status !== 'done' && h('div.spinner'), h('p.note', t.message || 'Starting')],
+  page('updating', fixing ? 'Fix pumps' : t.status === 'done' ? 'Updated' : 'Updating', t.status === 'done' || fixing ? null : 'Do not switch Tipsy off', [t.status !== 'done' && h('div.spinner'), h('p.note', t.message || 'Starting')],
     t.status === 'done' ? pill('Done', Settings) : []);
 }
 
@@ -576,7 +584,7 @@ async function boot() {
   if (S.settings.setup_complete) Home(); else Welcome();
   listen(async (state) => {
     if (state.version !== S.version) {
-      const quiet = ['keys', 'joining', 'measure', 'hotspot', 'job', 'result', 'update', 'updating'];
+      const quiet = ['keys', 'joining', 'measure', 'hotspot', 'job', 'result', 'update', 'updating', 'fix'];
       await load().catch(() => {});
       if (S.rerender && !quiet.includes(S.current)) S.rerender();
     }

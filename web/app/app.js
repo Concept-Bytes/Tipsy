@@ -10,7 +10,7 @@ const statusEl = document.getElementById('status');
 const S = {
   tab: 'menu', filter: 'all',
   drinks: [], pumps: [], settings: {}, wifi: {}, ingredients: [],
-  version: -1, job: null, jobAt: 0, seenJob: '', task: null, seenTask: '',
+  version: -1, job: null, jobAt: 0, seenJob: '', task: null, seenTask: null,
   step: 0,            // setup wizard step
   afterJob: null,     // what to do when the running pump job ends
   stale: false,       // data changed while the user was typing
@@ -41,7 +41,7 @@ const lower = (names) => list(names.map((n) => n.toLowerCase()));
 
 async function load() {
   const [state, drinks, pumps] = await Promise.all([get('/state'), get('/drinks'), get('/pumps')]);
-  Object.assign(S, { drinks, pumps, settings: state.settings, wifi: state.wifi, version: state.version, task: state.task, simulated: state.simulated, update: state.update || {} });
+  Object.assign(S, { drinks, pumps, settings: state.settings, wifi: state.wifi, version: state.version, task: state.task, simulated: state.simulated, update: state.update || {}, hardware: state.hardware || {} });
   if (state.job && state.job.status === 'running') onJob(state.job);
 }
 
@@ -222,6 +222,7 @@ function Bar() {
     h('button.btn.small', { disabled: !loaded, onclick: () => run(kind, seconds) }, 'Start'));
   return [
     h('h1', 'Bar'),
+    pumpFault(),
     h('p.lead', 'Type what each pump’s tube is sitting in. Drinks that need something you have not loaded are greyed out on the menu.'),
     h('div.box', pumpRows()),
     h('p.hint', { style: { marginTop: '10px' } }, 'Faster pours: put the same ingredient on two pumps and Tipsy splits it between them.'),
@@ -361,6 +362,7 @@ function Settings() {
 
   return [
     h('h1', 'Settings'),
+    pumpFault(),
     h('h2', 'Bartender'),
     keyBox(() => render()),
     h('details', { style: { marginTop: '10px' } }, h('summary.hint', 'Choose the AI models yourself'),
@@ -390,6 +392,16 @@ function Settings() {
       btn('Run setup again', () => attempt(() => put('/settings', { setup_complete: false }), (r) => { S.settings = r; S.step = 0; render(); })),
       power('Restart', 'restart'), power('Shut down', 'shutdown')),
   ];
+}
+
+/** Shown only on a Raspberry Pi whose pumps are not live. */
+function pumpFault() {
+  const hw = S.hardware || {};
+  if (!hw.fixable) return null;
+  const busy = S.task && S.task.kind === 'repair' && S.task.status === 'running';
+  if (busy) return h('div.box.task', h('b', S.task.message), h('div.bar.busy', h('i')));
+  return h('div.box', h('div.line', h('div.grow', h('b.warn', 'Pumps are not connected'), h('small', hw.reason)),
+    btn('Fix pumps', () => attempt(() => post('/hardware/repair'), (t) => { S.task = t; render(); }), 'small.go')));
 }
 
 function updateBox() {
@@ -513,10 +525,10 @@ async function boot() {
   render();
   listen(async (state) => {
     const taskKey = state.task ? state.task.kind + state.task.status + state.task.done + state.task.message : '';
-    const changed = state.version !== S.version || taskKey !== S.seenTask;
-    if (state.task && taskKey !== S.seenTask && S.seenTask) {
+    const changed = state.version !== S.version || (S.seenTask !== null && taskKey !== S.seenTask);
+    if (state.task && S.seenTask !== null && taskKey !== S.seenTask) {
       if (state.task.status === 'error') toast(state.task.error, true);
-      if (state.task.status === 'done') toast(state.task.kind === 'menu' ? 'Your new menu is ready' : state.task.kind === 'update' ? state.task.message : 'Pictures are ready');
+      if (state.task.status === 'done') toast(state.task.kind === 'menu' ? 'Your new menu is ready' : ['update', 'repair'].includes(state.task.kind) ? state.task.message : 'Pictures are ready');
     }
     S.seenTask = taskKey;
     if (changed) {
@@ -525,6 +537,6 @@ async function boot() {
       if (typing()) S.stale = true; else render();
     }
     onJob(state.job);
-  }, (online) => { statusEl.textContent = online ? (S.simulated ? 'Connected, pumps simulated' : 'Connected') : 'Reconnecting'; statusEl.classList.toggle('off', !online); });
+  }, (online) => { statusEl.textContent = online ? ((S.hardware || {}).fixable ? 'Pumps not connected' : S.simulated ? 'Connected, pumps simulated' : 'Connected') : 'Reconnecting'; statusEl.classList.toggle('off', !online); });
 }
 boot();
