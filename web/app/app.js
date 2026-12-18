@@ -110,13 +110,42 @@ function Drink(id) {
   if (!drink) return;
   let recipe = drink.ingredients.map((i) => ({ ...i }));
   let dirty = false;
+  // Instructions are kept here, outside the sheet, so a redraw never loses what was typed.
+  const notes = { prep: drink.prep || '', finish: drink.finish || '' };
+  let notesDirty = false;
 
   sheet((close, redraw) => {
     drink = S.drinks.find((d) => d.id === id) || drink;
     const total = recipe.reduce((sum, i) => sum + i.oz, 0);
     const change = (item, by) => { item.oz = Math.max(0.25, Math.min(8, Math.round((item.oz + by) * 4) / 4)); dirty = true; redraw(); };
     const save = () => put('/drinks/' + id, { ingredients: recipe }).then(async () => { dirty = false; await load(); render(); });
-    const pour = (size) => attempt(async () => { if (dirty) await save(); return post('/pour', { drink_id: id, size }); }, (job) => { close(); onJob(job); });
+    const saveNotes = () => put('/drinks/' + id, notes).then(async () => { notesDirty = false; await load(); render(); });
+    const pour = (size) => attempt(async () => {
+      if (dirty) await save();
+      if (notesDirty) await saveNotes();
+      return post('/pour', { drink_id: id, size });
+    }, (job) => { close(); onJob(job); });
+
+    // Before and after instructions, shown on the touchscreen around the pour.
+    const saveNotesBtn = h('button.btn.wide', { disabled: !notesDirty, onclick: () => attempt(saveNotes, () => { toast('Instructions saved'); redraw(); }) }, 'Save instructions');
+    const box = (key, label, hint, placeholder) => {
+      const input = h('textarea.in', { value: notes[key], placeholder, maxlength: 400, autocapitalize: 'sentences',
+        oninput: (e) => { notes[key] = e.target.value; notesDirty = true; saveNotesBtn.disabled = false; } });
+      box[key] = input;
+      return h('label.f', h('span', label), input, h('small', hint));
+    };
+    const suggestBtn = h('button.btn.small.quiet', {
+      onclick: () => {
+        suggestBtn.disabled = true;
+        suggestBtn.lastChild.textContent = 'Writing…';
+        attempt(() => post(`/drinks/${id}/instructions`), (out) => {
+          Object.assign(notes, out);
+          box.prep.value = notes.prep; box.finish.value = notes.finish;
+          notesDirty = true; saveNotesBtn.disabled = false;
+          toast('Check the instructions, then tap Save');
+        }).finally(() => { suggestBtn.disabled = false; suggestBtn.lastChild.textContent = 'Suggest'; });
+      },
+    }, icon('spark', 18), h('span', 'Suggest'));
     const star = () => attempt(() => put('/drinks/' + id, { favorite: !drink.favorite }), async () => { await load(); render(); redraw(); });
     const remove = (e) => {
       if (e.currentTarget.dataset.armed) return attempt(() => del('/drinks/' + id), async () => { close(); await load(); render(); toast('Drink deleted'); });
@@ -139,6 +168,11 @@ function Drink(id) {
         h('button.btn.go', { disabled: !drink.ready, onclick: () => pour('single') }, `Single ${oz(total)}`),
         h('button.btn', { disabled: !drink.ready, onclick: () => pour('double') }, `Double ${oz(total * 2)}`)),
       dirty && h('div.actions', btn('Save this recipe', () => attempt(save, () => { toast('Recipe saved'); redraw(); }), 'wide')),
+      h('div.notes-head', h('h2', 'Instructions'), S.settings.has_api_key && suggestBtn),
+      h('p.hint', 'Shown on the touchscreen. One step per line.'),
+      box('prep', 'Before pouring', 'For example which glass, and ice.', 'Fill a rocks glass with ice.'),
+      box('finish', 'After pouring', 'Anything added by hand, and the garnish.', 'Top with club soda.\nGarnish with a lemon wedge.'),
+      h('div.actions', saveNotesBtn),
       h('div.actions.split',
         h('button.btn.small.quiet', { onclick: star }, icon('star', 18), drink.favorite ? 'Remove favorite' : 'Favorite'),
         S.settings.has_api_key && h('button.btn.small.quiet', { onclick: picture }, icon('brush', 18), 'New picture'),
@@ -185,11 +219,26 @@ function openPour() {
     const ok = done.status === 'done';
     ring.progress(ok ? 1 : done.progress);
     if (ok) ring.classList.remove('live');
-    title.textContent = ok ? (done.kind === 'pour' ? 'Enjoy' : 'Done') : done.status === 'error' ? 'Pump error' : 'Stopped';
     steps.replaceChildren();
     stop.remove();
-    pourEl.append(h('p.hint', ok ? (done.kind === 'pour' ? done.title : '') : 'All pumps are off.'));
     const el = pourEl;
+    const finishing = ok && done.kind === 'pour' && drink && drink.finish;
+    if (finishing) {
+      // Same as the touchscreen: how to finish the drink, then OK for Enjoy.
+      title.textContent = 'Finish it';
+      const howto = h('ul.howto', drink.finish.split('\n').filter(Boolean).map((line) => h('li', line)));
+      const okBtn = btn('OK', () => {
+        howto.remove(); okBtn.remove();
+        title.textContent = 'Enjoy';
+        el.append(h('p.hint', done.title));
+        setTimeout(() => el.remove(), 1800);
+      }, 'go');
+      el.append(howto, okBtn);
+      pourEl = null;   // a new job can open its own screen while this one waits for OK
+      return;
+    }
+    title.textContent = ok ? (done.kind === 'pour' ? 'Enjoy' : 'Done') : done.status === 'error' ? 'Pump error' : 'Stopped';
+    pourEl.append(h('p.hint', ok ? (done.kind === 'pour' ? done.title : '') : 'All pumps are off.'));
     setTimeout(() => {
       el.remove(); pourEl = null;
       const next = S.afterJob; S.afterJob = null;
@@ -276,7 +325,7 @@ function taskBox() {
     h('p.hint', { style: { marginTop: '8px' } }, 'Writing recipes and drawing each drink takes a few minutes. You can keep using Tipsy.'));
 }
 
-const draft = { request: '', count: 6, replace: false, name: '', amounts: {} };
+const draft = { request: '', count: 6, replace: false, name: '', amounts: {}, prep: '', finish: '' };
 
 function Create() {
   const hasKey = S.settings.has_api_key;
@@ -290,8 +339,9 @@ function Create() {
   const write = () => attempt(() => post('/menu/generate', { request: draft.request, count: draft.count, replace: draft.replace }), (t) => { S.task = t; render(); });
   const saveOwn = () => attempt(() => post('/drinks', {
     name: draft.name, ingredients: Object.entries(draft.amounts).filter(([, v]) => v > 0).map(([name, v]) => ({ name, oz: v })),
+    prep: draft.prep, finish: draft.finish,
   }), async (drink) => {
-    draft.name = ''; draft.amounts = {};
+    draft.name = ''; draft.amounts = {}; draft.prep = ''; draft.finish = '';
     if (hasKey) await post(`/drinks/${drink.id}/image`).catch(() => {});
     await load(); S.tab = 'menu'; render(); toast(`${drink.name} is on the menu`);
   });
@@ -323,6 +373,10 @@ function Create() {
             oninput: (e) => { draft.amounts[name] = +e.target.value; out.textContent = oz(+e.target.value); paintTotal(); } }));
       })) : h('p.hint', { style: { marginTop: '12px' } }, 'Load your pumps under Bar, then mix them here.'),
       loaded.length && h('div.line', { style: { marginTop: '6px' } }, h('div.grow', h('b', 'Total')), total),
+      h('label.f', h('span', 'Before pouring'), h('textarea.in', { placeholder: 'Fill a rocks glass with ice.', value: draft.prep, maxlength: 400, oninput: (e) => { draft.prep = e.target.value; } }),
+        h('small', 'Shown on the touchscreen before the pour. One step per line.')),
+      h('label.f', h('span', 'After pouring'), h('textarea.in', { placeholder: 'Top with club soda.\nGarnish with a lemon wedge.', value: draft.finish, maxlength: 400, oninput: (e) => { draft.finish = e.target.value; } }),
+        h('small', 'Shown after the pour: anything added by hand, and the garnish.')),
       h('div.actions', h('button.btn.wide', { disabled: !loaded.length, onclick: saveOwn }, 'Save drink'))),
 
     hasKey && missingArt > 0 && [

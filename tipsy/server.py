@@ -273,6 +273,17 @@ def redraw_image(drink_id: str):
     return _start_task('image', f'Drawing {drink["name"]}', _draw, [drink])
 
 
+@app.post('/api/drinks/{drink_id}/instructions')
+def suggest_instructions(drink_id: str):
+    """Ask the bartender for this drink's before and after instructions. Nothing is saved:
+    the phone page fills its boxes so the guest can change them before saving."""
+    drink = store.get_drink(drink_id) or fail(404, 'That drink no longer exists.')
+    try:
+        return ai.suggest_instructions(drink)
+    except ai.AIError as exc:
+        fail(400, str(exc))
+
+
 @app.post('/api/menu/draw-missing')
 def draw_missing():
     todo = [d for d in store.get_drinks() if not images.original_path(d['id'])]

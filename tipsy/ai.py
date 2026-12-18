@@ -70,26 +70,16 @@ def check_key() -> dict:
     return resolve_models()
 
 
-def generate_recipes(request: str = '', count: int = 6) -> list[dict]:
-    pumps = [p['ingredient'] for p in store.get_pumps() if p['ingredient']]
-    if not pumps:
-        raise AIError('Tell Tipsy what is on the pumps first.')
-    existing = [d['name'] for d in store.get_drinks()]
-    count = min(12, max(1, int(count)))
-    prompt = (
-        f'These ingredients are loaded on a cocktail machine: {json.dumps(sorted(set(pumps)))}.\n'
-        f'Create {count} different cocktails that use ONLY those ingredients, spelled exactly as given. '
-        'Each needs a real-world style name, a short playful name, and amounts in US fluid ounces '
-        '(a single serving is 3 to 7 oz in total).\n'
-        f'Do not repeat any of these existing drinks: {json.dumps(existing)}.\n'
-    )
-    if request.strip():
-        prompt += f'Special request from the guest: {request.strip()}\n'
-    prompt += (
-        'Reply with JSON only, in this shape: '
-        '{"cocktails":[{"name":"Margarita","fun_name":"Citrus Snap",'
-        '"ingredients":[{"name":"Tequila","oz":2},{"name":"Lime Juice","oz":1}]}]}'
-    )
+INSTRUCTION_GUIDE = (
+    'The machine pours only the listed ingredients. Each drink also needs two short instructions '
+    'for the guest, each 1 to 3 short lines separated by \\n, plain words, no numbering: '
+    '"prep" is what to do before pouring (which glass, ice, salt or sugar rim), and '
+    '"finish" is what to do after pouring (anything added by hand such as a soda topper, '
+    'dashes of bitters or a float, stirring, and the garnish).'
+)
+
+
+def _ask_json(prompt: str) -> dict:
     client = _client()
     model = resolve_models(client)['chat_model']
     if not model:
@@ -103,9 +93,56 @@ def generate_recipes(request: str = '', count: int = 6) -> list[dict]:
             ],
             response_format={'type': 'json_object'},
         )
-        data = json.loads(completion.choices[0].message.content)
+        return json.loads(completion.choices[0].message.content)
     except Exception as exc:
-        logger.exception('Recipe generation failed')
+        logger.exception('OpenAI request failed')
+        raise AIError(str(exc)) from exc
+
+
+def suggest_instructions(drink: dict) -> dict:
+    """Write the before and after instructions for one drink. Nothing is saved."""
+    parts = ', '.join(f'{i["oz"]} oz {i["name"]}' for i in drink['ingredients'])
+    prompt = (
+        f'A cocktail machine pours this drink, a {drink["name"]}: {parts}.\n'
+        f'{INSTRUCTION_GUIDE}\n'
+        'Reply with JSON only, in this shape: {"prep":"...","finish":"..."}'
+    )
+    try:
+        data = _ask_json(prompt)
+    except AIError as exc:
+        raise AIError(f'OpenAI could not write instructions: {exc}') from exc
+    out = {'prep': store.clean_instructions(data.get('prep')), 'finish': store.clean_instructions(data.get('finish'))}
+    if not (out['prep'] or out['finish']):
+        raise AIError('OpenAI did not return any instructions. Try again.')
+    return out
+
+
+def generate_recipes(request: str = '', count: int = 6) -> list[dict]:
+    pumps = [p['ingredient'] for p in store.get_pumps() if p['ingredient']]
+    if not pumps:
+        raise AIError('Tell Tipsy what is on the pumps first.')
+    existing = [d['name'] for d in store.get_drinks()]
+    count = min(12, max(1, int(count)))
+    prompt = (
+        f'These ingredients are loaded on a cocktail machine: {json.dumps(sorted(set(pumps)))}.\n'
+        f'Create {count} different cocktails that use ONLY those ingredients, spelled exactly as given. '
+        'Each needs a real-world style name, a short playful name, and amounts in US fluid ounces '
+        '(a single serving is 3 to 7 oz in total).\n'
+        f'{INSTRUCTION_GUIDE}\n'
+        f'Do not repeat any of these existing drinks: {json.dumps(existing)}.\n'
+    )
+    if request.strip():
+        prompt += f'Special request from the guest: {request.strip()}\n'
+    prompt += (
+        'Reply with JSON only, in this shape: '
+        '{"cocktails":[{"name":"Margarita","fun_name":"Citrus Snap",'
+        '"ingredients":[{"name":"Tequila","oz":2},{"name":"Lime Juice","oz":1}],'
+        '"prep":"Salt the rim of a rocks glass.\\nFill it with ice.",'
+        '"finish":"Stir well.\\nGarnish with a lime wheel."}]}'
+    )
+    try:
+        data = _ask_json(prompt)
+    except AIError as exc:
         raise AIError(f'OpenAI could not write recipes: {exc}') from exc
 
     allowed = {p.lower(): p for p in pumps}
@@ -119,7 +156,9 @@ def generate_recipes(request: str = '', count: int = 6) -> list[dict]:
         name = str(raw.get('name') or raw.get('normal_name') or '').strip()
         if name and ingredients:
             recipes.append({'name': name, 'fun_name': str(raw.get('fun_name', '')).strip() or name,
-                            'ingredients': ingredients})
+                            'ingredients': ingredients,
+                            'prep': store.clean_instructions(raw.get('prep')),
+                            'finish': store.clean_instructions(raw.get('finish'))})
     if not recipes:
         raise AIError('OpenAI did not return any usable recipes. Try again.')
     return recipes

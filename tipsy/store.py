@@ -108,6 +108,17 @@ def _legacy_env() -> dict:
     return out
 
 
+INSTRUCTION_LIMIT = 400   # characters; keeps each instruction screen readable on the round display
+
+
+def clean_instructions(value) -> str:
+    """Tidy the text shown before or after a pour: one step per line, no blank lines."""
+    if isinstance(value, (list, tuple)):
+        value = '\n'.join(str(v) for v in value)
+    lines = [line.strip() for line in str(value or '').splitlines()]
+    return '\n'.join(line for line in lines if line)[:INSTRUCTION_LIMIT]
+
+
 def _convert_drink(raw: dict) -> dict:
     name = (raw.get('normal_name') or raw.get('name') or 'Drink').strip()
     ingredients = [
@@ -120,6 +131,8 @@ def _convert_drink(raw: dict) -> dict:
         'fun_name': (raw.get('fun_name') or name).strip(),
         'ingredients': [i for i in ingredients if i['oz'] > 0],
         'favorite': bool(raw.get('favorite', False)),
+        'prep': clean_instructions(raw.get('prep')),
+        'finish': clean_instructions(raw.get('finish')),
     }
 
 
@@ -239,9 +252,28 @@ def update_pump(pump_id: int, changes: dict) -> dict:
 
 # ------------------------------------------------------------------- drinks
 
+def _seed_instructions() -> dict:
+    """Starter instructions from the seed menu, by drink id."""
+    out = {}
+    for raw in _read(SEED_DIR / 'cocktails.json', {}).get('cocktails', []):
+        drink = _convert_drink(raw)
+        out[drink['id']] = {'prep': drink['prep'], 'finish': drink['finish']}
+    return out
+
+
 def get_drinks() -> list[dict]:
     with _lock:
-        return _read(DATA_DIR / 'drinks.json', [])
+        drinks = _read(DATA_DIR / 'drinks.json', [])
+        seed = None
+        for drink in drinks:
+            # Drinks saved before instructions existed: borrow the seed menu's
+            # instructions for a drink of the same name, otherwise leave them blank.
+            if 'prep' not in drink or 'finish' not in drink:
+                seed = _seed_instructions() if seed is None else seed
+                found = seed.get(drink.get('id'), {})
+                drink.setdefault('prep', found.get('prep', ''))
+                drink.setdefault('finish', found.get('finish', ''))
+        return drinks
 
 
 def save_drinks(drinks: list[dict]) -> None:
@@ -286,6 +318,9 @@ def upsert_drink(data: dict, drink_id: str | None = None) -> dict:
                 drink['ingredients'] = ingredients
             if 'favorite' in data:
                 drink['favorite'] = bool(data['favorite'])
+            for key in ('prep', 'finish'):
+                if key in data:
+                    drink[key] = clean_instructions(data[key])
         else:
             if not name:
                 raise ValueError('Give the drink a name.')
@@ -302,6 +337,8 @@ def upsert_drink(data: dict, drink_id: str | None = None) -> dict:
                 'fun_name': str(data.get('fun_name', '')).strip() or name,
                 'ingredients': ingredients,
                 'favorite': bool(data.get('favorite', False)),
+                'prep': clean_instructions(data.get('prep')),
+                'finish': clean_instructions(data.get('finish')),
             }
             drinks.append(drink)
         save_drinks(drinks)

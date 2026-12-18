@@ -85,6 +85,20 @@ body { display: grid; place-items: center; }
 .choose .sizes .pill small { font-family: var(--body); font-size: 19px; font-weight: 600; opacity: .7; }
 .choose .back { margin-top: 20px; }
 
+/* ---------- before and after instructions ---------- */
+.howto { padding-top: 96px; }
+.howto > .sub { max-width: 420px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.howto > .title { font-size: 50px; margin-top: 2px; padding-bottom: 4px; }
+.howto-steps { margin: 18px 0 0; padding: 0; list-style: none; width: 500px; height: 280px; display: flex; flex-direction: column; justify-content: center; gap: 14px;
+  font-size: 27px; line-height: 1.25; text-align: left; overflow-y: auto; scrollbar-width: none; }
+.howto-steps::-webkit-scrollbar { display: none; }
+.howto-steps li { display: grid; grid-template-columns: 26px 1fr; gap: 14px; align-items: baseline; }
+.howto-steps .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--neon); box-shadow: 0 0 10px var(--neon); justify-self: center; transform: translateY(-3px); }
+.howto.long .howto-steps { font-size: 22px; gap: 10px; }
+.howto .foot { display: flex; gap: 16px; margin-top: 22px; }
+.howto .foot .pill { min-width: 150px; }
+.howto .foot .pill.wide { min-width: 240px; min-height: 76px; font-size: 28px; }
+
 /* ---------- pouring ---------- */
 .job { padding-top: 92px; }
 .job .art { width: 190px; height: 190px; animation: bob 2.4s ease-in-out infinite; }

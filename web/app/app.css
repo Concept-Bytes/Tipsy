@@ -152,3 +152,11 @@ input[type=range] { width: 100%; accent-color: var(--neon); height: 34px; }
 .check small { overflow-wrap: anywhere; }
 .check small.fix { color: var(--citrus); margin-top: 4px; }
 .report { margin-top: 12px; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre; overflow: auto; }
+
+/* drink instructions */
+.notes-head { display: flex; align-items: center; justify-content: space-between; margin-top: 26px; }
+.notes-head h2 { margin: 0; }
+.pour .howto { list-style: none; padding: 0; margin: 14px 0 22px; width: min(100%, 340px); text-align: left; font-size: 18px; line-height: 1.35; }
+.pour .howto li { position: relative; padding: 6px 0 6px 24px; }
+.pour .howto li::before { content: ""; position: absolute; left: 4px; top: 14px; width: 10px; height: 10px; border-radius: 50%; background: var(--neon); box-shadow: 0 0 8px var(--neon); }
+.pour .btn.go { min-width: 200px; min-height: 56px; font-size: 20px; }

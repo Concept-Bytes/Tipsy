@@ -6,7 +6,9 @@
       "ingredients": {
         "Vodka": "1.5 oz",
         "Sprite": "4 oz"
-      }
+      },
+      "prep": "Fill a highball glass with ice.",
+      "finish": "Stir gently.\nGarnish with a lime wedge."
     },
     {
       "normal_name": "Whiskey Sour",
@@ -15,7 +17,9 @@
         "Whisky": "2 oz",
         "Simple Syrup": "0.5 oz",
         "Lime Juice": "1 oz"
-      }
+      },
+      "prep": "Fill a rocks glass with ice.",
+      "finish": "Stir well, or shake with ice and strain back in.\nGarnish with a lemon wheel and a cherry."
     },
     {
       "normal_name": "Gin and Tonic",
@@ -23,7 +27,9 @@
       "ingredients": {
         "Gin": "2 oz",
         "Sprite": "3 oz"
-      }
+      },
+      "prep": "Fill a highball glass with ice.",
+      "finish": "Stir gently.\nGarnish with a lime wedge."
     },
     {
       "normal_name": "Rum Punch",
@@ -33,7 +39,9 @@
         "Simple Syrup": "0.5 oz",
         "Lime Juice": "1 oz",
         "Sprite": "3 oz"
-      }
+      },
+      "prep": "Fill a highball glass with ice.",
+      "finish": "Stir well.\nGarnish with an orange slice and a cherry."
     },
     {
       "normal_name": "Tequila Sunrise",
@@ -43,7 +51,9 @@
         "Simple Syrup": "0.5 oz",
         "Lime Juice": "1 oz",
         "Sprite": "4 oz"
-      }
+      },
+      "prep": "Fill a highball glass with ice.",
+      "finish": "Slowly pour a splash of grenadine down the side so it sinks.\nDo not stir.\nGarnish with an orange slice and a cherry."
     },
     {
       "normal_name": "Gin Fizz",
@@ -53,7 +63,9 @@
         "Simple Syrup": "0.5 oz",
         "Lime Juice": "1 oz",
         "Sprite": "3 oz"
-      }
+      },
+      "prep": "Fill a highball glass with ice.",
+      "finish": "Top with club soda.\nStir gently.\nGarnish with a lemon wedge."
     },
     {
       "normal_name": "Tequila Sour",
@@ -63,7 +75,9 @@
         "Simple Syrup": "0.5 oz",
         "Lime Juice": "1 oz",
         "Bitters": "1 dash"
-      }
+      },
+      "prep": "Fill a rocks glass with ice.",
+      "finish": "Stir well.\nGarnish with a lime wheel."
     },
     {
       "normal_name": "Whiskey and Sprite",
@@ -72,7 +86,9 @@
         "Whisky": "2 oz",
         "Sprite": "4 oz",
         "Lime Juice": "0.5 oz"
-      }
+      },
+      "prep": "Fill a highball glass with ice.",
+      "finish": "Stir gently.\nGarnish with a lemon wedge."
     },
     {
       "ingredients": {
@@ -84,7 +100,9 @@
         "rum": "3.0 oz"
       },
       "normal_name": "Jimmy juice ",
-      "fun_name": "Jimmy juice "
+      "fun_name": "Jimmy juice ",
+      "prep": "Fill a rocks glass with ice.",
+      "finish": "Stir well and enjoy."
     }
   ]
 }

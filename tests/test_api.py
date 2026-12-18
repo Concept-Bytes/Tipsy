@@ -84,3 +84,52 @@ def test_model_picker_prefers_small_current_models():
 
 def test_nmcli_line_parser_handles_escaped_colons():
     assert wifi._split(r'*:My\:Net:72:WPA2') == ['*', 'My:Net', '72', 'WPA2']
+
+
+def test_drinks_carry_before_and_after_instructions(client):
+    fizz = next(d for d in client.get('/api/drinks').json() if d['id'] == 'gin_fizz')
+    assert 'ice' in fizz['prep'] and 'club soda' in fizz['finish']
+
+    edited = client.put('/api/drinks/gin_fizz', json={
+        'prep': '  Use a rocks glass.\n\n  Add ice. ', 'finish': ['Top with club soda.', '', 'Lemon wedge.']}).json()
+    assert edited['prep'] == 'Use a rocks glass.\nAdd ice.'
+    assert edited['finish'] == 'Top with club soda.\nLemon wedge.'
+
+    cleared = client.put('/api/drinks/gin_fizz', json={'prep': ''}).json()
+    assert cleared['prep'] == '' and cleared['finish'] == 'Top with club soda.\nLemon wedge.'
+
+    new = client.post('/api/drinks', json={'name': 'Plain', 'ingredients': [{'name': 'Gin', 'oz': 2}]}).json()
+    assert new['prep'] == '' and new['finish'] == ''
+    long = client.put(f'/api/drinks/{new["id"]}', json={'finish': 'x' * 900}).json()
+    assert len(long['finish']) == store.INSTRUCTION_LIMIT
+
+
+def test_drinks_saved_before_instructions_existed_get_starter_ones(client):
+    drinks = store.get_drinks()
+    for d in drinks:
+        d.pop('prep'); d.pop('finish')
+    drinks.append({'id': 'house_special', 'name': 'House Special', 'fun_name': 'House Special',
+                   'ingredients': [{'name': 'Gin', 'oz': 2}], 'favorite': False})
+    store._write(store.DATA_DIR / 'drinks.json', drinks)
+    by_id = {d['id']: d for d in client.get('/api/drinks').json()}
+    assert 'club soda' in by_id['gin_fizz']['finish']
+    assert by_id['house_special']['prep'] == '' and by_id['house_special']['finish'] == ''
+
+
+def test_suggested_instructions_are_returned_not_saved(client, monkeypatch):
+    monkeypatch.setattr(ai, '_ask_json', lambda prompt: {'prep': 'Rocks glass\nIce', 'finish': ['Two dashes of bitters', 'Orange peel']})
+    out = client.post('/api/drinks/whiskey_sour/instructions').json()
+    assert out == {'prep': 'Rocks glass\nIce', 'finish': 'Two dashes of bitters\nOrange peel'}
+    assert store.get_drink('whiskey_sour')['finish'] != out['finish']
+
+    monkeypatch.setattr(ai, '_ask_json', lambda prompt: (_ for _ in ()).throw(ai.AIError('quota')))
+    response = client.post('/api/drinks/whiskey_sour/instructions')
+    assert response.status_code == 400 and 'quota' in response.json()['detail']
+
+
+def test_ai_menu_recipes_keep_their_instructions(client, monkeypatch):
+    monkeypatch.setattr(ai, '_ask_json', lambda prompt: {'cocktails': [
+        {'name': 'Gin Rickey', 'ingredients': [{'name': 'Gin', 'oz': 2}, {'name': 'Lime Juice', 'oz': 0.75}],
+         'prep': 'Highball glass with ice', 'finish': 'Top with club soda\nLime wedge'}]})
+    recipes = ai.generate_recipes()
+    assert recipes[0]['prep'] == 'Highball glass with ice' and recipes[0]['finish'] == 'Top with club soda\nLime wedge'

@@ -212,8 +212,25 @@ function Home() {
 
 // ---------------------------------------------------------------- pour a drink
 
-function Choose(drink) {
+// Before and after instructions: one step per line, shown on their own screen.
+function HowTo(name, drink, eyebrow, title, text, foot) {
+  const lines = text.split('\n').filter(Boolean);
+  show(name, h('div.screen.howto' + (text.length > 150 ? '.long' : ''),
+    h('p.sub', eyebrow),
+    h('h1.title', title),
+    h('ul.howto-steps', lines.map((line) => h('li', h('span.dot'), h('span', line)))),
+    h('div.foot', foot),
+  ));
+}
+
+function Prep(drink) {
+  HowTo('prep', drink, drink.fun_name, 'Get ready', drink.prep,
+    [pill('Back', Home, 'quiet'), pill('Next', () => Choose(drink, true), 'go')]);
+}
+
+function Choose(drink, prepared) {
   if (!drink.ready) return toast(`Load ${list(drink.missing.map((m) => m.toLowerCase()))} to pour this one.`, true);
+  if (drink.prep && !prepared) return Prep(drink);
   const start = (size) => attempt(() => post('/pour', { drink_id: drink.id, size }), (job) => { onJob(job); });
   show('choose', h('div.screen.choose',
     h('h1.title', drink.fun_name),
@@ -222,8 +239,14 @@ function Choose(drink) {
       h('button.pill.go', { onclick: () => start('single') }, 'Single', h('small', oz(drink.total_oz))),
       h('button.pill', { onclick: () => start('double') }, 'Double', h('small', oz(drink.total_oz * 2))),
     ),
-    pill('Back', Home, 'quiet.back'),
+    pill('Back', drink.prep ? () => Prep(drink) : Home, 'quiet.back'),
   ));
+}
+
+// After a pour: how to finish the drink by hand. OK goes on to the Enjoy screen.
+function Finish(job, drink) {
+  HowTo('finish', drink, (job.size === 'double' ? 'Double ' : '') + drink.fun_name, 'Finish it', drink.finish,
+    pill('OK', () => Result(job, true), 'go.wide'));
 }
 
 function Job() {
@@ -255,12 +278,19 @@ function Job() {
   Job.draw = draw;
 }
 
-function Result(job) {
+function Result(job, finished) {
   const ok = job.status === 'done';
+  if (!finished) {
+    // The ring flashes the moment the pumps finish.
+    stage.classList.remove('flash');
+    if (ok) { void stage.offsetWidth; stage.classList.add('flash'); }
+  }
+  if (ok && job.kind === 'pour' && !finished) {
+    const drink = S.drinks.find((d) => d.id === job.drink_id);
+    if (drink && drink.finish) return Finish(job, drink);
+  }
   const next = S.afterJob;
   S.afterJob = null;
-  stage.classList.remove('flash');
-  if (ok) { void stage.offsetWidth; stage.classList.add('flash'); }
   const word = ok ? (job.kind === 'pour' ? 'Enjoy' : 'Done') : job.status === 'error' ? 'Pump error' : 'Stopped';
   show('result', h('div.screen.result' + (ok ? '' : '.stopped'),
     h('div', { html: `<svg class="mark" viewBox="0 0 124 124"><path d="${ok ? 'M30 62l22 22 44-48' : 'M38 38l48 48M86 38l-48 48'}"/></svg>` }),
