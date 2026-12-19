@@ -119,7 +119,7 @@ def test_drinks_saved_before_instructions_existed_get_starter_ones(client):
 def test_suggested_instructions_are_returned_not_saved(client, monkeypatch):
     monkeypatch.setattr(ai, '_ask_json', lambda prompt: {'prep': 'Rocks glass\nIce', 'finish': ['Two dashes of bitters', 'Orange peel']})
     out = client.post('/api/drinks/whiskey_sour/instructions').json()
-    assert out == {'prep': 'Rocks glass\nIce', 'finish': 'Two dashes of bitters\nOrange peel'}
+    assert out == {'prep': 'Rocks glass\nIce', 'finish': 'Two dashes of bitters\nOrange peel', 'glass': ''}
     assert store.get_drink('whiskey_sour')['finish'] != out['finish']
 
     monkeypatch.setattr(ai, '_ask_json', lambda prompt: (_ for _ in ()).throw(ai.AIError('quota')))
@@ -133,3 +133,33 @@ def test_ai_menu_recipes_keep_their_instructions(client, monkeypatch):
          'prep': 'Highball glass with ice', 'finish': 'Top with club soda\nLime wedge'}]})
     recipes = ai.generate_recipes()
     assert recipes[0]['prep'] == 'Highball glass with ice' and recipes[0]['finish'] == 'Top with club soda\nLime wedge'
+
+
+def test_drinks_get_a_glass_spirits_and_garnish(client):
+    by_id = {d['id']: d for d in client.get('/api/drinks').json()}
+    fizz = by_id['gin_fizz']
+    assert fizz['glass'] == '' and fizz['glass_shape'] == 'highball'   # from "Fill a highball glass"
+    assert fizz['spirits'] == ['Gin'] and fizz['garnish'] == 'lemon'
+    assert by_id['whiskey_sour']['glass_shape'] == 'rocks' and by_id['whiskey_sour']['spirits'] == ['Whisky']
+
+    chosen = client.put('/api/drinks/gin_fizz', json={'glass': 'Copper Mug'}).json()
+    assert chosen['glass'] == 'copper_mug'
+    assert next(d for d in client.get('/api/drinks').json() if d['id'] == 'gin_fizz')['glass_shape'] == 'copper_mug'
+    assert client.put('/api/drinks/gin_fizz', json={'glass': 'bucket'}).json()['glass'] == ''
+
+
+def test_glass_guesses_from_names_and_steps():
+    assert store.guess_glass({'name': 'Moscow Mule', 'ingredients': []}) == 'copper_mug'
+    assert store.guess_glass({'name': 'Irish Coffee', 'ingredients': []}) == 'irish_mug'
+    assert store.guess_glass({'name': 'Mint Julep', 'ingredients': []}) == 'julep_cup'
+    assert store.guess_glass({'name': 'House', 'prep': 'Chill a coupe.', 'ingredients': []}) == 'coupe'
+    big = {'name': 'House', 'ingredients': [{'name': 'Gin', 'oz': 2}, {'name': 'Sprite', 'oz': 4}]}
+    assert store.guess_glass(big) == 'highball'
+    assert store.spirits_of({'ingredients': [{'name': 'Ginger Beer', 'oz': 4}, {'name': 'Bourbon', 'oz': 2}, {'name': 'Dark Rum', 'oz': 1}]}) == ['Whisky', 'Rum']
+    assert store.guess_garnish({'finish': 'Add a sprig of mint and two cherries.'}) == 'cherry'
+
+
+def test_screensaver_setting(client):
+    assert client.get('/api/settings').json()['screensaver_minutes'] == 5
+    assert client.put('/api/settings', json={'screensaver_minutes': 999}).json()['screensaver_minutes'] == 120
+    assert client.put('/api/settings', json={'screensaver_minutes': 0}).json()['screensaver_minutes'] == 0

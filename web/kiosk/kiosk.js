@@ -1,16 +1,19 @@
 // Tipsy touchscreen UI for the 720 x 720 round display.
 import { h, get, post, put, listen, liveProgress, icon, wifiBars, oz, list } from '/shared/ui.js';
+import { glassBadge, liquidColour, GLASS_NAMES } from '/shared/glass.js';
 
 const stage = document.getElementById('stage');
 const viewEl = document.getElementById('view');
 const ringFill = document.querySelector('#ring .fill');
 const toastEl = document.getElementById('toast');
+const saverEl = document.getElementById('saver');
 const RING = 2156;   // circumference of the ring, r = 343
 
 const S = {
   drinks: [], pumps: [], settings: {}, wifi: {}, url: '', update: {}, hardware: {}, task: null,
   version: -1, job: null, jobAt: 0, seenJob: null,
-  index: 0,            // which drink the carousel is on
+  homeId: null,        // the drink in the middle of the A to Z wheel
+  spirit: '',          // spirit button chosen on the wheel ('' is All)
   current: '',         // name of the screen being shown
   afterJob: null,      // where to go when the running job ends (calibration)
   rerender: null,      // redraws the current screen when data changes
@@ -61,6 +64,7 @@ async function attempt(action, done) {
 // Settings screens drift back to the menu when nobody is touching them.
 let idleTimer;
 function bump() {
+  armSaver();
   clearTimeout(idleTimer);
   if (!['home', 'job', 'welcome', 'updating'].includes(S.current)) {
     idleTimer = setTimeout(() => { if (S.settings.setup_complete) Home(); }, 120000);
@@ -68,10 +72,69 @@ function bump() {
 }
 addEventListener('pointerdown', bump, true);
 
+// ---------------------------------------------------------------- screen saver
+// After the chosen minutes with no touches, the Tipsy logo bounces around the circle.
+// A touch wakes it to the start of the drink list. Never during a pour or an update.
+
+const SAVER_COLOURS = ['#ff7a1a', '#ffc857', '#8ce99a', '#5ec8ff', '#ff6fae'];
+let saverTimer = 0, saverFrame = 0;
+
+function armSaver() {
+  clearTimeout(saverTimer);
+  const minutes = S.settings.screensaver_minutes;
+  if (!minutes || S.saving) return;
+  saverTimer = setTimeout(startSaver, minutes * 60000);
+}
+
+function startSaver() {
+  const busy = ['job', 'updating', 'welcome', 'hotspot', 'joining', 'measure', 'check', 'fix'];
+  if (busy.includes(S.current) || (S.job && S.job.status === 'running')) return armSaver();
+  S.saving = true;
+  stage.classList.add('saving');
+  saverEl.hidden = false;
+  const logo = saverEl.firstElementChild;
+  const radius = Math.max(logo.offsetWidth, logo.offsetHeight) / 2;
+  const edge = 322 - radius;                 // how far the logo's middle may go from the centre
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const heading = Math.random() * Math.PI * 2;
+  let x = 0, y = 0, vx = Math.cos(heading) * 75, vy = Math.sin(heading) * 75, colour = 0, last = performance.now();
+  logo.style.setProperty('--saver', SAVER_COLOURS[0]);
+  const step = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (!still) {
+      x += vx * dt; y += vy * dt;
+      const d = Math.hypot(x, y);
+      if (d > edge) {
+        // Bounce off the round edge like a ball, and change colour on each hit.
+        const nx = x / d, ny = y / d, dot = vx * nx + vy * ny;
+        vx -= 2 * dot * nx; vy -= 2 * dot * ny;
+        x = nx * edge; y = ny * edge;
+        colour = (colour + 1) % SAVER_COLOURS.length;
+        logo.style.setProperty('--saver', SAVER_COLOURS[colour]);
+      }
+    }
+    logo.style.transform = `translate(${x}px, ${y}px)`;
+    saverFrame = requestAnimationFrame(step);
+  };
+  saverFrame = requestAnimationFrame(step);
+}
+
+function stopSaver(goHome = true) {
+  if (!S.saving) return;
+  S.saving = false;
+  cancelAnimationFrame(saverFrame);
+  saverEl.hidden = true;
+  stage.classList.remove('saving');
+  if (goHome && S.settings.setup_complete) { S.spirit = ''; S.homeId = null; Home(); }
+  armSaver();
+}
+
+saverEl.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); stopSaver(); });
+
 async function load() {
   const [state, drinks, pumps] = await Promise.all([get('/state'), get('/drinks'), get('/pumps')]);
   Object.assign(S, { drinks, pumps, settings: state.settings, wifi: state.wifi, url: state.url, version: state.version, update: state.update || {}, hardware: state.hardware || {}, task: state.task });
-  if (S.index >= drinks.length) S.index = 0;
 }
 
 function page(name, title, sub, body, foot, rerender) {
@@ -99,116 +162,147 @@ function Home() {
     ), Home);
   }
 
-  const SPACING = 330;
-  let p = Math.min(S.index, n - 1);     // carousel position, fractional while moving
-  let shown = -1;
-  let frame = 0;
+  // The A to Z wheel. Drinks sorted by name spin past a highlighted card in the middle;
+  // spirit buttons on top narrow the list; letters along the right edge jump through it.
+  const spirits = [...new Set(S.drinks.flatMap((d) => d.spirits || []))].sort();
+  if (S.spirit && !spirits.includes(S.spirit)) S.spirit = '';
+  const list = drinks.filter((d) => !S.spirit || (d.spirits || []).includes(S.spirit))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  const count = list.length;
+  const CENTER = 374, STEP = 113, OUTER = 54;          // px from the middle to the next rows
+  const at = list.findIndex((d) => d.id === S.homeId);
+  let p = at < 0 ? 0 : at;                             // wheel position, fractional while moving
+  let shown = -1, frame = 0;
+  const nearest = () => Math.max(0, Math.min(count - 1, Math.round(p)));
 
-  const slides = drinks.map((d) => h('div.slide' + (d.ready ? '' : '.missing'), h('img', { alt: '', decoding: 'async' })));
-  const name = h('div.name');
-  const dots = h('div.count', n <= 14 ? drinks.map(() => h('i')) : null);
-  const track = h('div.track', slides);
+  const initial = (name) => { const c = name.trim().charAt(0).toUpperCase(); return c >= 'A' && c <= 'Z' ? c : '#'; };
+  const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+  const used = new Set(list.map((d) => initial(d.name)));
+  const letterEls = LETTERS.map((k, i) => {
+    const a = (-46 + i * (92 / 25)) * Math.PI / 180;
+    return h('span.letter' + (used.has(k) ? '.has' : ''), { style: { left: `${360 + 322 * Math.cos(a) - 11}px`, top: `${360 + 322 * Math.sin(a) - 11}px` } }, k);
+  });
 
-  const wrap = (off) => (n < 3 ? off : ((off + n / 2) % n + n) % n - n / 2);
-  const nearest = () => ((Math.round(p) % n) + n) % n;
+  const rows = list.map((d) => h('div.wrow' + (d.ready ? '' : '.missing'), glassBadge(d, 56), h('span', d.name)));
+  const card = h('button.wcard');
+  const chips = h('div.chips',
+    ['', ...spirits].map((sp) => h('button.chip' + (sp === S.spirit ? '.on' : ''), {
+      onclick: () => { if (sp === S.spirit) return; S.spirit = sp; S.homeId = null; Home(); },
+    }, sp || 'All')));
+
+  // Distance from the middle for a row `a` steps away: wide near the card, closer further out.
+  const away = (a) => (a <= 1 ? STEP * a : STEP + OUTER * (a - 1));
+  const stepsAt = (px) => (px <= STEP ? px / STEP : 1 + (px - STEP) / OUTER);
 
   function layout() {
-    slides.forEach((slide, i) => {
-      const off = wrap(i - p);
-      const far = Math.abs(off);
-      if (far > 1.6) { slide.style.display = 'none'; return; }
-      const img = slide.firstChild;
-      if (!img.src) img.src = drinks[i].image;
-      slide.style.display = '';
-      slide.style.opacity = 1 - Math.min(1, far) * 0.78;
-      slide.style.zIndex = far < 0.5 ? 2 : 1;
-      slide.style.transform = `translate3d(${off * SPACING}px,${Math.min(1, far) * 26}px,0) scale(${1 - Math.min(1, far) * 0.46})`;
+    rows.forEach((row, i) => {
+      const off = i - p, a = Math.abs(off);
+      if (a < 0.5 || a > 2.4) { row.style.display = 'none'; return; }
+      row.style.display = '';
+      const scale = a <= 1 ? 1 : 1 - 0.2 * Math.min(1, a - 1);
+      const fade = a < 1 ? (a - 0.5) * 1.2 : a <= 2 ? 0.6 - 0.3 * (a - 1) : 0.3 * (2.4 - a) / 0.4;
+      row.style.opacity = Math.max(0, fade);
+      row.style.transform = `translate3d(0, ${CENTER + Math.sign(off) * away(a) - 28}px, 0) scale(${scale})`;
     });
     const i = nearest();
-    if (i !== shown) {
-      shown = i;
-      const d = drinks[i];
-      name.replaceChildren(
-        h('h1.title', d.fun_name),
-        d.ready
-          ? h('p.sub', d.fun_name === d.name ? oz(d.total_oz) : `${d.name}, ${oz(d.total_oz)}`)
-          : h('p.sub.warn', 'Needs ' + list(d.missing.map((m) => m.toLowerCase()))),
-      );
-      name.classList.remove('swap');
-      void name.offsetWidth;
-      name.classList.add('swap');
-      [...dots.children].forEach((dot, k) => dot.classList.toggle('on', k === i));
-    }
+    if (i === shown) return;
+    shown = i;
+    const d = list[i];
+    S.homeId = d.id;
+    card.classList.toggle('missing', !d.ready);
+    card.replaceChildren(glassBadge(d, 128), h('span.info',
+      h('span.name' + (d.name.length > 16 ? '.long' : ''), d.name),
+      h('span.ings', d.ingredients.map((x) => x.name).join(' · ')),
+      d.ready ? h('span.oz', `${oz(d.total_oz)} · tap to pour`) : h('span.oz.warn', 'Needs ' + list_(d.missing)),
+    ));
+    const letter = initial(d.name);
+    letterEls.forEach((el, k) => el.classList.toggle('on', LETTERS[k] === letter));
   }
 
-  // A light spring carries the carousel to the drink it lands on.
+  // A light spring carries the wheel to the drink it lands on.
+  let velocity = 0;
   function springTo(target) {
     cancelAnimationFrame(frame);
-    let v = velocity;
-    let last = performance.now();
+    target = Math.max(0, Math.min(count - 1, target));
+    let v = velocity, last = performance.now();
     const step = (now) => {
       const dt = Math.min(0.032, (now - last) / 1000);
       last = now;
-      v += ((target - p) * 190 - v * 23) * dt;
+      v += ((target - p) * 170 - v * 24) * dt;
       p += v * dt;
-      if (Math.abs(target - p) < 0.002 && Math.abs(v) < 0.02) {
-        p = ((target % n) + n) % n;
-        S.index = p;
-        layout();
-        return;
-      }
+      if (Math.abs(target - p) < 0.002 && Math.abs(v) < 0.02) { p = target; layout(); return; }
       layout();
       frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
   }
 
-  let startX = 0, startP = 0, startT = 0, lastX = 0, lastT = 0, velocity = 0, dragging = false;
-  track.addEventListener('pointerdown', (e) => {
+  function jumpToLetter(x, y) {
+    const angle = Math.atan2(y - 360, x - 360) * 180 / Math.PI;
+    const k = Math.max(0, Math.min(25, Math.round((angle + 46) / (92 / 25))));
+    let i = list.findIndex((d) => initial(d.name) >= LETTERS[k] && initial(d.name) !== '#');
+    if (i < 0) i = count - 1;
+    if (Math.round(p) !== i) { cancelAnimationFrame(frame); velocity = 0; p = i; layout(); }
+  }
+
+  const screen = h('div.screen.wheel',
+    h('h1.title', 'Pick a drink'),
+    chips,
+    h('div.rows', rows),
+    card,
+    letterEls,
+    h('button.gear', { onclick: Settings, 'aria-label': 'Settings' }, icon('gear', 30)),
+  );
+
+  let mode = '', startY = 0, startP = 0, startT = 0, lastY = 0, lastT = 0, moved = 0;
+  const local = (e) => {
+    const box = stage.getBoundingClientRect(), scale = box.width / 720;
+    return [(e.clientX - box.left) / scale, (e.clientY - box.top) / scale];
+  };
+  screen.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button') && !e.target.closest('.wcard')) return;   // spirit buttons, settings
+    const [x, y] = local(e);
     cancelAnimationFrame(frame);
-    track.setPointerCapture(e.pointerId);
-    dragging = true;
-    startX = lastX = e.clientX; startP = p; startT = lastT = performance.now(); velocity = 0;
+    screen.setPointerCapture(e.pointerId);
+    mode = Math.hypot(x - 360, y - 360) > 286 && x > 470 ? 'letters' : 'list';
+    if (mode === 'letters') return jumpToLetter(x, y);
+    startY = lastY = y; startP = p; startT = lastT = performance.now(); velocity = 0; moved = 0;
   });
-  track.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    const scale = stage.getBoundingClientRect().width / 720;
+  screen.addEventListener('pointermove', (e) => {
+    if (!mode) return;
+    const [x, y] = local(e);
+    if (mode === 'letters') return jumpToLetter(x, y);
     const now = performance.now();
-    p = startP - (e.clientX - startX) / scale / SPACING;
-    if (n < 3) p = Math.max(-0.25, Math.min(n - 0.75, p));
-    if (now > lastT) velocity = 0.6 * velocity + 0.4 * (-(e.clientX - lastX) / scale / SPACING / ((now - lastT) / 1000));
-    lastX = e.clientX; lastT = now;
+    moved = Math.max(moved, Math.abs(y - startY));
+    p = startP - (y - startY) / STEP;
+    if (p < 0) p *= 0.35; else if (p > count - 1) p = count - 1 + (p - count + 1) * 0.35;   // stretchy ends
+    if (now > lastT) velocity = 0.6 * velocity + 0.4 * (-(y - lastY) / STEP / ((now - lastT) / 1000));
+    lastY = y; lastT = now;
     layout();
   });
   const release = (e) => {
-    if (!dragging) return;
-    dragging = false;
-    const scale = stage.getBoundingClientRect().width / 720;
-    const moved = (e.clientX - startX) / scale;
-    if (Math.abs(moved) < 10 && performance.now() - startT < 500) {
-      // A tap: the middle picks this drink, the sides step through the menu.
-      const box = stage.getBoundingClientRect();
-      const x = (e.clientX - box.left) / scale - 360;
+    if (!mode) return;
+    const was = mode;
+    mode = '';
+    if (was === 'letters') { velocity = 0; return springTo(Math.round(p)); }
+    const [x, y] = local(e);
+    if (moved < 10 && performance.now() - startT < 500) {
       velocity = 0;
-      if (Math.abs(x) < 170) { p = Math.round(startP); S.index = nearest(); layout(); return Choose(drinks[nearest()]); }
-      if (n > 1) return springTo(Math.round(startP) + Math.sign(x));
-      return springTo(Math.round(startP));
+      if (y > 298 && y < 450 && x > 98 && x < 598) return Choose(list[nearest()]);
+      const dy = y - CENTER;
+      return springTo(Math.round(p + Math.sign(dy) * stepsAt(Math.abs(dy))));
     }
     if (performance.now() - lastT > 80) velocity = 0;
-    let target = Math.round(p + velocity * 0.16);
-    target = Math.max(Math.round(startP) - 1, Math.min(Math.round(startP) + 1, target));
-    if (n < 3) target = Math.max(0, Math.min(n - 1, target));
-    springTo(target);
+    springTo(Math.round(p + velocity * 0.28));
   };
-  track.addEventListener('pointerup', release);
-  track.addEventListener('pointercancel', release);
+  screen.addEventListener('pointerup', release);
+  screen.addEventListener('pointercancel', release);
 
-  show('home', h('div.screen.home',
-    h('button.gear', { onclick: Settings, 'aria-label': 'Settings' }, icon('gear', 38)),
-    track, name, dots,
-  ), () => { if (!dragging) Home(); });
+  show('home', screen, () => { if (!mode) Home(); });
   layout();
 }
+
+const list_ = (items) => list(items.map((m) => m.toLowerCase()));
 
 // ---------------------------------------------------------------- pour a drink
 
@@ -224,28 +318,35 @@ function HowTo(name, drink, eyebrow, title, text, foot) {
 }
 
 function Prep(drink) {
-  HowTo('prep', drink, drink.fun_name, 'Get ready', drink.prep,
+  HowTo('prep', drink, drink.name, 'Get ready', drink.prep,
     [pill('Back', Home, 'quiet'), pill('Next', () => Choose(drink, true), 'go')]);
 }
 
+// The drink card: its glass on top, the name in the middle, the recipe, then Dispense.
 function Choose(drink, prepared) {
-  if (!drink.ready) return toast(`Load ${list(drink.missing.map((m) => m.toLowerCase()))} to pour this one.`, true);
+  if (!drink.ready) return toast(`Load ${list_(drink.missing)} to pour this one.`, true);
   if (drink.prep && !prepared) return Prep(drink);
   const start = (size) => attempt(() => post('/pour', { drink_id: drink.id, size }), (job) => { onJob(job); });
-  show('choose', h('div.screen.choose',
-    h('h1.title', drink.fun_name),
-    h('ul.recipe', drink.ingredients.slice(0, 6).map((i) => h('li', h('b', oz(i.oz)), h('span', i.name)))),
+  const ings = drink.ingredients.slice(0, 6);
+  const long = drink.name.length > 18;
+  const roomy = ings.length <= 4 && !long;
+  show('choose', h('div.screen.card' + (roomy ? '' : '.tight'),
+    h('button.back', { onclick: drink.prep ? () => Prep(drink) : Home, 'aria-label': 'Back' }, icon('back', 34)),
+    glassBadge(drink, roomy ? 260 : 210),
+    h('h1.title' + (long ? '.long' : ''), drink.name),
+    h('p.sub', GLASS_NAMES[drink.glass_shape] || ''),
+    h('ul.ings', ings.map((i, k) => h('li',
+      h('span.dot', { style: { background: liquidColour(i.name, k), boxShadow: `0 0 8px ${liquidColour(i.name, k)}88` } }),
+      h('b', oz(i.oz)), h('span', i.name)))),
     h('div.sizes',
-      h('button.pill.go', { onclick: () => start('single') }, 'Single', h('small', oz(drink.total_oz))),
-      h('button.pill', { onclick: () => start('double') }, 'Double', h('small', oz(drink.total_oz * 2))),
+      h('button.pill.go', { onclick: () => start('single') }, 'Dispense', h('small', oz(drink.total_oz))),
     ),
-    pill('Back', drink.prep ? () => Prep(drink) : Home, 'quiet.back'),
   ));
 }
 
 // After a pour: how to finish the drink by hand. OK goes on to the Enjoy screen.
 function Finish(job, drink) {
-  HowTo('finish', drink, (job.size === 'double' ? 'Double ' : '') + drink.fun_name, 'Finish it', drink.finish,
+  HowTo('finish', drink, (job.size === 'double' ? 'Double ' : '') + drink.name, 'Finish it', drink.finish,
     pill('OK', () => Result(job, true), 'go.wide'));
 }
 
@@ -309,6 +410,7 @@ function onJob(job) {
   if (!job) return;
   const key = job.id + job.status;
   if (job.status === 'running') {
+    stopSaver(false);   // a pour started from the phone wakes the screen
     if (S.current !== 'job') Job(); else if (Job.draw) Job.draw();
     startRing();
   } else if (S.seenJob !== key && S.current === 'job') {
@@ -342,6 +444,7 @@ function Settings() {
       row(() => Confirm('Empty lines', 'Each loaded pump runs backwards for 10 seconds, sending what is in the tubes back to the bottles.', 'clean', 10), icon('drop', 30), h('span.grow', 'Empty lines')),
       row(() => Confirm('Flush with water', 'Put every intake tube in warm water and a large glass under the spout. Each loaded pump runs for 15 seconds.', 'flush', 15), icon('drop', 30), h('span.grow', 'Flush with water')),
       row(Speed, icon('glass', 30), h('span.grow', 'Pour speed'), h('small', `${S.settings.seconds_per_oz} s per oz`)),
+      row(SaverTime, icon('spark', 30), h('span.grow', 'Screen saver'), h('small', S.settings.screensaver_minutes ? `${S.settings.screensaver_minutes} min` : 'Off')),
       row(() => PumpCheck(), icon('check', 30), h('span.grow', 'Pump check')),
       row(() => Update(), icon('spark', 30), h('span.grow', 'Update'), h('small' + (S.update.available ? '.new' : ''), S.update.available ? 'Available' : '')),
       row(Power, icon('power', 30), h('span.grow', 'Power')),
@@ -373,6 +476,30 @@ function Speed() {
   paint();
   page('speed', 'Pour speed', 'For pumps that are not calibrated',
     [h('div.stepper', h('button', { onclick: () => change(-0.5), 'aria-label': 'Less' }, icon('minus', 40)), out, h('button', { onclick: () => change(0.5), 'aria-label': 'More' }, icon('plus', 40))), flip],
+    pill('Back', Settings));
+}
+
+function SaverTime() {
+  const CHOICES = [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60];
+  let at = CHOICES.indexOf(S.settings.screensaver_minutes);
+  if (at < 0) at = CHOICES.findIndex((m) => m >= S.settings.screensaver_minutes);
+  if (at < 0) at = CHOICES.length - 1;
+  const out = h('output');
+  const paint = () => {
+    const m = CHOICES[at];
+    out.replaceChildren(m ? String(m) : 'Off', h('small', m ? (m === 1 ? 'minute' : 'minutes') : 'never starts'));
+  };
+  let timer;
+  const change = (by) => {
+    at = Math.max(0, Math.min(CHOICES.length - 1, at + by));
+    paint();
+    clearTimeout(timer);
+    timer = setTimeout(() => attempt(() => put('/settings', { screensaver_minutes: CHOICES[at] }), (s) => { S.settings = s; armSaver(); }), 400);
+  };
+  paint();
+  page('saver-time', 'Screen saver', 'Starts after this long with no touches',
+    [h('div.stepper', h('button', { onclick: () => change(-1), 'aria-label': 'Sooner' }, icon('minus', 40)), out, h('button', { onclick: () => change(1), 'aria-label': 'Later' }, icon('plus', 40))),
+      h('button.row', { onclick: () => startSaver() }, h('span.grow', 'Show it now'))],
     pill('Back', Settings));
 }
 
@@ -636,7 +763,8 @@ async function boot() {
     if (state.version !== S.version) {
       const quiet = ['keys', 'joining', 'measure', 'hotspot', 'job', 'result', 'update', 'updating', 'fix', 'check'];
       await load().catch(() => {});
-      if (S.rerender && !quiet.includes(S.current)) S.rerender();
+      if (!S.saving) armSaver();   // the screen saver time may have changed on the phone
+      if (S.rerender && !quiet.includes(S.current) && !S.saving) S.rerender();
     }
     S.task = state.task;
     if (S.current === 'updating') Updating();

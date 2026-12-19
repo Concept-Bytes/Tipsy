@@ -163,6 +163,9 @@ def present(drink: dict, pumps=None) -> dict:
         'missing': missing,
         'ready': not missing,
         'total_oz': round(sum(i['oz'] for i in drink['ingredients']), 2),
+        'glass_shape': store.guess_glass(drink),
+        'garnish': store.guess_garnish(drink),
+        'spirits': store.spirits_of(drink),
     }
 
 

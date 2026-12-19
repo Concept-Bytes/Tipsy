@@ -75,7 +75,8 @@ INSTRUCTION_GUIDE = (
     'for the guest, each 1 to 3 short lines separated by \\n, plain words, no numbering: '
     '"prep" is what to do before pouring (which glass, ice, salt or sugar rim), and '
     '"finish" is what to do after pouring (anything added by hand such as a soda topper, '
-    'dashes of bitters or a float, stirring, and the garnish).'
+    'dashes of bitters or a float, stirring, and the garnish). '
+    '"glass" is one of: ' + ', '.join(store.GLASSES) + '.'
 )
 
 
@@ -105,13 +106,14 @@ def suggest_instructions(drink: dict) -> dict:
     prompt = (
         f'A cocktail machine pours this drink, a {drink["name"]}: {parts}.\n'
         f'{INSTRUCTION_GUIDE}\n'
-        'Reply with JSON only, in this shape: {"prep":"...","finish":"..."}'
+        'Reply with JSON only, in this shape: {"prep":"...","finish":"...","glass":"..."}'
     )
     try:
         data = _ask_json(prompt)
     except AIError as exc:
         raise AIError(f'OpenAI could not write instructions: {exc}') from exc
-    out = {'prep': store.clean_instructions(data.get('prep')), 'finish': store.clean_instructions(data.get('finish'))}
+    out = {'prep': store.clean_instructions(data.get('prep')), 'finish': store.clean_instructions(data.get('finish')),
+           'glass': store.clean_glass(data.get('glass'))}
     if not (out['prep'] or out['finish']):
         raise AIError('OpenAI did not return any instructions. Try again.')
     return out
@@ -138,7 +140,7 @@ def generate_recipes(request: str = '', count: int = 6) -> list[dict]:
         '{"cocktails":[{"name":"Margarita","fun_name":"Citrus Snap",'
         '"ingredients":[{"name":"Tequila","oz":2},{"name":"Lime Juice","oz":1}],'
         '"prep":"Salt the rim of a rocks glass.\\nFill it with ice.",'
-        '"finish":"Stir well.\\nGarnish with a lime wheel."}]}'
+        '"finish":"Stir well.\\nGarnish with a lime wheel.","glass":"rocks"}]}'
     )
     try:
         data = _ask_json(prompt)
@@ -158,7 +160,8 @@ def generate_recipes(request: str = '', count: int = 6) -> list[dict]:
             recipes.append({'name': name, 'fun_name': str(raw.get('fun_name', '')).strip() or name,
                             'ingredients': ingredients,
                             'prep': store.clean_instructions(raw.get('prep')),
-                            'finish': store.clean_instructions(raw.get('finish'))})
+                            'finish': store.clean_instructions(raw.get('finish')),
+                            'glass': store.clean_glass(raw.get('glass'))})
     if not recipes:
         raise AIError('OpenAI did not return any usable recipes. Try again.')
     return recipes

@@ -37,6 +37,7 @@ DEFAULT_SETTINGS = {
     'retraction_seconds': 0.0,
     'invert_direction': True,   # matches the original Tipsy default
     'hotspot_fallback': True,
+    'screensaver_minutes': 5,   # idle minutes before the bouncing logo; 0 is off
 }
 
 _lock = threading.RLock()
@@ -119,6 +120,85 @@ def clean_instructions(value) -> str:
     return '\n'.join(line for line in lines if line)[:INSTRUCTION_LIMIT]
 
 
+# The glasses Tipsy can draw. '' on a drink means "work it out" (guess_glass).
+GLASSES = {
+    'rocks': 'Rocks glass',
+    'highball': 'Highball glass',
+    'coupe': 'Coupe',
+    'martini': 'Martini glass',
+    'flute': 'Flute',
+    'copper_mug': 'Copper mug',
+    'irish_mug': 'Irish coffee mug',
+    'julep_cup': 'Julep cup',
+}
+
+_GLASS_WORDS = [   # checked in order against the drink's name, then its before-pouring steps
+    ('copper_mug', ('copper mug', 'mule')),
+    ('irish_mug', ('irish coffee', 'coffee mug', 'irish mug', 'toddy')),
+    ('julep_cup', ('julep',)),
+    ('flute', ('flute', 'champagne', 'mimosa', 'french 75', 'bellini')),
+    ('martini', ('martini glass', 'cocktail glass', 'martini', 'cosmo', 'kamikaze', 'lemon drop')),
+    ('coupe', ('coupe', 'daiquiri', 'gimlet', 'sidecar', 'margarita glass')),
+    ('highball', ('highball', 'collins', 'tall glass', 'pint')),
+    ('rocks', ('rocks', 'old fashioned glass', 'lowball', 'tumbler', 'old fashioned')),
+]
+
+SPIRITS = {   # family shown on the touchscreen -> words that mean it
+    'Vodka': ('vodka',),
+    'Gin': ('gin',),
+    'Rum': ('rum', 'cachaca', 'cachaça'),
+    'Tequila': ('tequila',),
+    'Mezcal': ('mezcal',),
+    'Whisky': ('whisky', 'whiskey', 'bourbon', 'scotch', 'rye'),
+    'Brandy': ('brandy', 'cognac', 'pisco'),
+}
+
+_GARNISHES = ('cherry', 'mint', 'lime', 'lemon', 'orange')
+
+
+def _words(text: str) -> set:
+    return set(re.findall(r'[a-zç]+', text.lower()))
+
+
+def clean_glass(value) -> str:
+    value = str(value or '').strip().lower().replace(' ', '_').replace('-', '_')
+    return value if value in GLASSES else ''
+
+
+def guess_glass(drink: dict) -> str:
+    """The glass a drink is served in: the one chosen for it, or a guess from its name and steps."""
+    chosen = clean_glass(drink.get('glass'))
+    if chosen:
+        return chosen
+    for source in (drink.get('name', ''), drink.get('prep', ''), drink.get('finish', '')):
+        text = source.lower()
+        for glass, words in _GLASS_WORDS:
+            if any(w in text for w in words):
+                return glass
+    total = sum(i['oz'] for i in drink.get('ingredients', []))
+    return 'highball' if total > 4.5 else 'rocks'
+
+
+def spirits_of(drink: dict) -> list[str]:
+    """Base spirit families in a drink, in recipe order ('Gin', 'Whisky', ...)."""
+    found = []
+    for ingredient in drink.get('ingredients', []):
+        words = _words(ingredient['name'])
+        for family, names in SPIRITS.items():
+            if family not in found and words & set(names):
+                found.append(family)
+    return found
+
+
+def guess_garnish(drink: dict) -> str:
+    """The garnish drawn on the glass, from the after-pouring steps."""
+    words = _words(drink.get('finish', ''))
+    for garnish in _GARNISHES:
+        if words & {garnish, garnish + 's', garnish[:-1] + 'ies', garnish + 'es'}:
+            return garnish
+    return ''
+
+
 def _convert_drink(raw: dict) -> dict:
     name = (raw.get('normal_name') or raw.get('name') or 'Drink').strip()
     ingredients = [
@@ -133,6 +213,7 @@ def _convert_drink(raw: dict) -> dict:
         'favorite': bool(raw.get('favorite', False)),
         'prep': clean_instructions(raw.get('prep')),
         'finish': clean_instructions(raw.get('finish')),
+        'glass': clean_glass(raw.get('glass')),
     }
 
 
@@ -202,6 +283,7 @@ def update_settings(changes: dict) -> dict:
                 value = str(value).strip()
             settings[key] = value
         settings['seconds_per_oz'] = min(60.0, max(0.5, settings['seconds_per_oz']))
+        settings['screensaver_minutes'] = min(120, max(0, settings['screensaver_minutes']))
         settings['max_pumps_at_once'] = min(PUMP_COUNT, max(1, settings['max_pumps_at_once']))
         settings['retraction_seconds'] = min(5.0, max(0.0, settings['retraction_seconds']))
         _write(DATA_DIR / 'settings.json', settings)
@@ -273,6 +355,7 @@ def get_drinks() -> list[dict]:
                 found = seed.get(drink.get('id'), {})
                 drink.setdefault('prep', found.get('prep', ''))
                 drink.setdefault('finish', found.get('finish', ''))
+            drink.setdefault('glass', '')
         return drinks
 
 
@@ -321,6 +404,8 @@ def upsert_drink(data: dict, drink_id: str | None = None) -> dict:
             for key in ('prep', 'finish'):
                 if key in data:
                     drink[key] = clean_instructions(data[key])
+            if 'glass' in data:
+                drink['glass'] = clean_glass(data['glass'])
         else:
             if not name:
                 raise ValueError('Give the drink a name.')
@@ -339,6 +424,7 @@ def upsert_drink(data: dict, drink_id: str | None = None) -> dict:
                 'favorite': bool(data.get('favorite', False)),
                 'prep': clean_instructions(data.get('prep')),
                 'finish': clean_instructions(data.get('finish')),
+                'glass': clean_glass(data.get('glass')),
             }
             drinks.append(drink)
         save_drinks(drinks)

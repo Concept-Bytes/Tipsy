@@ -1,5 +1,6 @@
 // Tipsy phone page. Opened from the QR code on the machine; nothing to install.
 import { h, get, post, put, del, listen, liveProgress, icon, wifiBars, oz, list } from '/shared/ui.js';
+import { glassBadge, GLASS_NAMES } from '/shared/glass.js';
 
 const main = document.getElementById('main');
 const tabsEl = document.getElementById('tabs');
@@ -164,10 +165,19 @@ function Drink(id) {
         h('output', oz(item.oz)),
         h('button.round', { onclick: () => change(item, 0.25), 'aria-label': `More ${item.name}` }, icon('plus', 20))))),
       !drink.ready && h('p.hint.warn', { style: { marginTop: '10px' } }, `Load ${lower(drink.missing)} under Bar to pour this drink.`),
-      h('div.actions.split',
-        h('button.btn.go', { disabled: !drink.ready, onclick: () => pour('single') }, `Single ${oz(total)}`),
-        h('button.btn', { disabled: !drink.ready, onclick: () => pour('double') }, `Double ${oz(total * 2)}`)),
+      h('div.actions',
+        h('button.btn.go.wide', { disabled: !drink.ready, onclick: () => pour('single') }, `Dispense ${oz(total)}`)),
       dirty && h('div.actions', btn('Save this recipe', () => attempt(save, () => { toast('Recipe saved'); redraw(); }), 'wide')),
+      h('h2', { style: { marginTop: '26px' } }, 'Glass'),
+      h('div.glass-pick',
+        glassBadge(drink, 64),
+        h('label.f.grow', h('span', 'Shown on the touchscreen'),
+          h('select.in', {
+            'aria-label': 'Glass',
+            onchange: (e) => attempt(() => put('/drinks/' + id, { glass: e.target.value }), async () => { await load(); render(); redraw(); toast('Glass saved'); }),
+          },
+          h('option', { value: '', selected: !drink.glass }, `Automatic (${GLASS_NAMES[drink.glass_shape] || 'Rocks glass'})`),
+          Object.entries(GLASS_NAMES).map(([key, label]) => h('option', { value: key, selected: drink.glass === key }, label))))),
       h('div.notes-head', h('h2', 'Instructions'), S.settings.has_api_key && suggestBtn),
       h('p.hint', 'Shown on the touchscreen. One step per line.'),
       box('prep', 'Before pouring', 'For example which glass, and ice.', 'Fill a rocks glass with ice.'),
@@ -430,6 +440,10 @@ function Settings() {
       number('retraction_seconds', 'Pull back after pouring', 'Seconds of reverse to stop drips. 0 is off.', 0.1, 0, 5),
       h('div.line', h('div.grow', h('b', 'Reverse all pumps'), h('small', 'Turn on if every pump pulls instead of pours.')),
         toggle(s.invert_direction, (on) => attempt(() => put('/settings', { invert_direction: on }), (r) => { S.settings = r; })))),
+
+    h('h2', 'Touchscreen'),
+    h('div.box',
+      number('screensaver_minutes', 'Screen saver', 'Minutes with no touches before the Tipsy logo starts bouncing. 0 is off.', 1, 0, 120)),
 
     h('h2', 'Wi-Fi'),
     h('div.box',
