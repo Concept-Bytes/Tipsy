@@ -72,6 +72,57 @@ function bump() {
 }
 addEventListener('pointerdown', bump, true);
 
+// Drag to scroll. Many round touchscreens report themselves as a mouse, and a browser does
+// not scroll when a mouse drags, so lists follow the finger here, whatever kind of touch it is.
+const SCROLLERS = '.rows, .howto-steps, .note.small, .chips, [data-scroll]';
+let drag = null;
+addEventListener('pointerdown', (e) => {
+  const el = e.target.closest(SCROLLERS);
+  if (!el) return;
+  const across = el.scrollWidth > el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+  if (!across && el.scrollHeight <= el.clientHeight + 1) return;   // nothing to scroll
+  cancelAnimationFrame(el._fling || 0);
+  drag = { el, across, id: e.pointerId, start: across ? e.clientX : e.clientY, from: across ? el.scrollLeft : el.scrollTop,
+    last: across ? e.clientX : e.clientY, at: performance.now(), v: 0, moving: false };
+}, true);
+addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const pos = drag.across ? e.clientX : e.clientY;
+  const scale = stage.getBoundingClientRect().width / 720;
+  if (!drag.moving) {
+    if (Math.abs(pos - drag.start) < 8 * scale) return;
+    drag.moving = true;
+    drag.el.setPointerCapture(e.pointerId);   // the row under the finger is not tapped
+  }
+  const now = performance.now();
+  const moved = (pos - drag.start) / scale;
+  if (drag.across) drag.el.scrollLeft = drag.from - moved; else drag.el.scrollTop = drag.from - moved;
+  if (now > drag.at) drag.v = 0.7 * drag.v + 0.3 * (-(pos - drag.last) / scale / (now - drag.at));
+  drag.last = pos; drag.at = now;
+}, true);
+const endDrag = (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const { el, across, moving } = drag;
+  let v = performance.now() - drag.at > 80 ? 0 : drag.v;   // px per ms
+  drag = null;
+  if (!moving) return;
+  // Swallow the click that ends a drag, then let the list coast to a stop.
+  const swallow = (c) => { c.stopPropagation(); c.preventDefault(); };
+  addEventListener('click', swallow, { capture: true, once: true });
+  setTimeout(() => removeEventListener('click', swallow, { capture: true }), 60);   // never eats a later tap
+  let last = performance.now();
+  const coast = (now) => {
+    const dt = now - last;
+    last = now;
+    if (across) el.scrollLeft += v * dt; else el.scrollTop += v * dt;
+    v *= Math.pow(0.995, dt);
+    if (Math.abs(v) > 0.02) el._fling = requestAnimationFrame(coast);
+  };
+  el._fling = requestAnimationFrame(coast);
+};
+addEventListener('pointerup', endDrag, true);
+addEventListener('pointercancel', endDrag, true);
+
 // ---------------------------------------------------------------- screen saver
 // After the chosen minutes with no touches, the Tipsy logo bounces around the circle.
 // A touch wakes it to the start of the drink list. Never during a pour or an update.
@@ -248,7 +299,7 @@ function Home() {
   const screen = h('div.screen.wheel',
     h('h1.title', 'Pick a drink'),
     chips,
-    h('div.rows', rows),
+    h('div.wrows', rows),
     card,
     letterEls,
     h('button.gear', { onclick: Settings, 'aria-label': 'Settings' }, icon('gear', 30)),
@@ -354,10 +405,12 @@ function Job() {
   const job = S.job;
   const drink = S.drinks.find((d) => d.id === job.drink_id);
   const steps = h('ul.steps');
-  const verb = job.kind === 'pour' ? (job.size === 'double' ? 'Double ' : '') + job.title : job.title;
-  show('job', h('div.screen.job',
-    drink ? h('div.art', h('img', { src: drink.thumb, alt: '' })) : h('div.art.none', icon('drop', 110)),
-    h('h1.title', verb),
+  // A pour shows the drink's glass badge and real name; other pump jobs show a drop.
+  const name = job.kind === 'pour' && drink ? drink.name : job.title;
+  const long = name.length > 18;
+  show('job', h('div.screen.job' + (long ? '.long' : ''),
+    drink ? h('div.art', glassBadge(drink, long ? 150 : 180)) : h('div.art.none', icon('drop', 110)),
+    h('h1.title', name),
     steps,
     h('button.pill.stop', { onclick: () => attempt(() => post('/stop'), (r) => onJob(r.job)) }, 'Stop'),
   ), null);
@@ -396,7 +449,7 @@ function Result(job, finished) {
   show('result', h('div.screen.result' + (ok ? '' : '.stopped'),
     h('div', { html: `<svg class="mark" viewBox="0 0 124 124"><path d="${ok ? 'M30 62l22 22 44-48' : 'M38 38l48 48M86 38l-48 48'}"/></svg>` }),
     h('h1.title', word),
-    job.kind === 'pour' && h('p.sub', ok ? job.title : 'All pumps are off.'),
+    job.kind === 'pour' && h('p.sub', ok ? (S.drinks.find((d) => d.id === job.drink_id) || job).name || job.title : 'All pumps are off.'),
   ));
   setTimeout(() => {
     if (S.current !== 'result') return;

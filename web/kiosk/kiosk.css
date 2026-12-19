@@ -61,7 +61,7 @@ body { display: grid; place-items: center; }
 .wheel .chips::-webkit-scrollbar { display: none; }
 .chip { flex: none; height: 46px; padding: 0 13px; border-radius: 23px; background: var(--char); font-size: 16px; font-weight: 600; }
 .chip.on { background: var(--neon); color: #1a0a00; font-weight: 700; box-shadow: 0 0 18px rgba(255, 122, 26, .5); }
-.wheel .rows { position: absolute; inset: 0; pointer-events: none; }
+.wrows { position: absolute; inset: 0; pointer-events: none; }
 .wrow { position: absolute; left: 150px; top: 0; height: 56px; display: flex; align-items: center; gap: 16px; transform-origin: 0 50%; will-change: transform, opacity; }
 .wrow span { font-family: var(--display); font-size: 25px; white-space: nowrap; max-width: 330px; overflow: hidden; text-overflow: ellipsis; }
 .wrow.missing { filter: grayscale(.8); }
@@ -155,12 +155,15 @@ body { display: grid; place-items: center; }
 
 /* ---------- pouring ---------- */
 .job { padding-top: 92px; }
-.job .art { width: 190px; height: 190px; animation: bob 2.4s ease-in-out infinite; }
-.job .art img { width: 100%; height: 100%; object-fit: contain; }
+.job .art { width: 190px; height: 190px; display: grid; place-items: center; animation: bob 2.4s ease-in-out infinite; }
+.job.long { padding-top: 80px; }
+.job.long .art { width: 156px; height: 156px; }
 .job .art.none { display: grid; place-items: center; color: var(--neon); animation: none; }
 @keyframes bob { 50% { transform: translateY(-8px); } }
-.job .title { font-size: 38px; margin-top: 8px; max-width: 470px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-bottom: 5px; }
-.job .steps { margin: 12px 0 0; padding: 0; list-style: none; height: 176px; width: 400px; display: flex; flex-direction: column; justify-content: center; gap: 7px; font-size: 21px; }
+.job .title { font-size: 38px; margin-top: -6px; max-width: 560px; padding: 12px 30px 14px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.job.long .title { font-size: 31px; line-height: 1.1; }
+.job.long .steps { height: 160px; margin-top: -4px; }
+.job .steps { margin: 0; padding: 0; list-style: none; height: 176px; width: 400px; display: flex; flex-direction: column; justify-content: center; gap: 7px; font-size: 21px; }
 .job .steps li { display: grid; grid-template-columns: 26px 1fr auto; align-items: center; gap: 10px; text-align: left; color: var(--faint); transition: color .3s; }
 .job .steps li .dot { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 2px currentColor; justify-self: center; }
 .job .steps li.running { color: var(--bone); }
@@ -177,6 +180,7 @@ body { display: grid; place-items: center; }
 .result.stopped .mark path { stroke: var(--stop); }
 @keyframes draw { to { stroke-dashoffset: 0; } }
 .result .title { font-size: 64px; }
+.result .sub { max-width: 480px; }
 
 /* ---------- pages (settings and friends) ---------- */
 .page { padding-top: 84px; }
@@ -246,3 +250,6 @@ body { display: grid; place-items: center; }
 .row small.s-ok { color: var(--mint); } .row small.s-fail { color: var(--stop); font-weight: 700; } .row small.s-warn { color: var(--citrus); }
 .note.small { font-size: 20px; max-width: 450px; max-height: 250px; overflow-y: auto; overflow-wrap: anywhere; }
 .note.fix { color: var(--citrus); }
+
+/* Lists scroll by dragging (see drag to scroll in kiosk.js), so the browser's own touch panning is off. */
+.rows, .howto-steps, .note.small, .wheel .chips, [data-scroll] { touch-action: none; }
