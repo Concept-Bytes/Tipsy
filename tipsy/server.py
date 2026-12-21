@@ -151,7 +151,11 @@ async def events():
 
 # ------------------------------------------------------------------- drinks
 
-def present(drink: dict, pumps=None) -> dict:
+def present(drink: dict, pumps=None, labels=None) -> dict:
+    if pumps is None:
+        pumps = store.get_pumps()
+    if labels is None:
+        labels = store.spirit_labels(pumps)
     src = images.original_path(drink['id'])
     stamp = int(src.stat().st_mtime) if src else 0
     missing = engine.missing_ingredients(drink, pumps)
@@ -165,14 +169,15 @@ def present(drink: dict, pumps=None) -> dict:
         'total_oz': round(sum(i['oz'] for i in drink['ingredients']), 2),
         'glass_shape': store.guess_glass(drink),
         'garnish': store.guess_garnish(drink),
-        'spirits': store.spirits_of(drink),
+        'spirits': store.spirits_of(drink, labels),
     }
 
 
 @app.get('/api/drinks')
 def list_drinks():
     pumps = store.get_pumps()
-    return [present(d, pumps) for d in store.get_drinks()]
+    labels = store.spirit_labels(pumps)
+    return [present(d, pumps, labels) for d in store.get_drinks()]
 
 
 @app.post('/api/drinks')

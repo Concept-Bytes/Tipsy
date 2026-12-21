@@ -179,14 +179,36 @@ def guess_glass(drink: dict) -> str:
     return 'highball' if total > 4.5 else 'rocks'
 
 
-def spirits_of(drink: dict) -> list[str]:
-    """Base spirit families in a drink, in recipe order ('Gin', 'Whisky', ...)."""
+def _families(name: str) -> list[str]:
+    words = _words(name)
+    return [family for family, names in SPIRITS.items() if words & set(names)]
+
+
+def spirit_labels(pumps: list[dict]) -> dict:
+    """Name each spirit button the way it was typed on the pumps: a pump holding
+    "Whiskey" makes the button say Whiskey, not Whisky. Two different names in one
+    family (Bourbon and Rye, say) keep the family name."""
+    seen: dict[str, set] = {}
+    for pump in pumps or []:
+        name = (pump.get('ingredient') or '').strip()
+        for family in _families(name):
+            seen.setdefault(family, set()).add(name)
+    labels = {}
+    for family, names in seen.items():
+        if len({n.lower() for n in names}) == 1:
+            name = sorted(names)[0]
+            labels[family] = name[:1].upper() + name[1:]
+    return labels
+
+
+def spirits_of(drink: dict, labels: dict | None = None) -> list[str]:
+    """Base spirits in a drink, in recipe order, named as on the pumps ('Gin', 'Whiskey', ...)."""
     found = []
     for ingredient in drink.get('ingredients', []):
-        words = _words(ingredient['name'])
-        for family, names in SPIRITS.items():
-            if family not in found and words & set(names):
-                found.append(family)
+        for family in _families(ingredient['name']):
+            label = (labels or {}).get(family, family)
+            if label not in found:
+                found.append(label)
     return found
 
 

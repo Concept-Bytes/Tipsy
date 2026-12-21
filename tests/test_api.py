@@ -173,3 +173,12 @@ def test_new_menus_draw_no_ai_pictures(client, monkeypatch):
     server._write_menu('', 1, False)
     rickey = next(d for d in client.get('/api/drinks').json() if d['name'] == 'Gin Rickey')
     assert rickey['glass_shape'] == 'highball'
+
+
+def test_spirit_buttons_use_the_pump_spelling(client):
+    client.put('/api/pumps/3', json={'ingredient': 'Whiskey'})
+    by_id = {d['id']: d for d in client.get('/api/drinks').json()}
+    assert by_id['whiskey_sour']['spirits'] == ['Whiskey']
+    labels = store.spirit_labels([{'ingredient': 'Bourbon'}, {'ingredient': 'Rye'}, {'ingredient': 'gin'}])
+    assert labels == {'Gin': 'Gin'}   # two whiskies keep the family name; typed case is tidied
+    assert store.spirits_of({'ingredients': [{'name': 'Bourbon', 'oz': 2}]}, labels) == ['Whisky']
