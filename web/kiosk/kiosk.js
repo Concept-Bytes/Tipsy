@@ -19,9 +19,14 @@ const S = {
   rerender: null,      // redraws the current screen when data changes
 };
 
-// Scale the stage to fit when previewed on a bigger or smaller screen. On the device it is 1.
+// Scale the stage to fit the window, then apply Screen fit (Settings): a size and a nudge
+// so the ring meets the edge of the glass on displays whose lit area differs from the window.
 function fit() {
-  stage.style.setProperty('--fit', Math.min(innerWidth, innerHeight) / 720);
+  const st = S.settings || {};
+  const zoom = (st.screen_zoom || 100) / 100;
+  stage.style.setProperty('--fit', Math.min(innerWidth, innerHeight) / 720 * zoom);
+  stage.style.setProperty('--nudge-x', `${(st.screen_x || 0) * Math.min(innerWidth, innerHeight) / 720}px`);
+  stage.style.setProperty('--nudge-y', `${(st.screen_y || 0) * Math.min(innerWidth, innerHeight) / 720}px`);
 }
 addEventListener('resize', fit);
 fit();
@@ -186,6 +191,7 @@ saverEl.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropa
 async function load() {
   const [state, drinks, pumps] = await Promise.all([get('/state'), get('/drinks'), get('/pumps')]);
   Object.assign(S, { drinks, pumps, settings: state.settings, wifi: state.wifi, url: state.url, version: state.version, update: state.update || {}, hardware: state.hardware || {}, task: state.task });
+  fit();   // apply the saved Screen fit
 }
 
 function page(name, title, sub, body, foot, rerender) {
@@ -498,6 +504,7 @@ function Settings() {
       row(() => Confirm('Empty lines', 'Each loaded pump runs backwards for 10 seconds, sending what is in the tubes back to the bottles.', 'clean', 10), icon('drop', 30), h('span.grow', 'Empty lines')),
       row(() => Confirm('Flush with water', 'Put every intake tube in warm water and a large glass under the spout. Each loaded pump runs for 15 seconds.', 'flush', 15), icon('drop', 30), h('span.grow', 'Flush with water')),
       row(Speed, icon('glass', 30), h('span.grow', 'Pour speed'), h('small', `${S.settings.seconds_per_oz} s per oz`)),
+      row(ScreenFit, icon('phone', 30), h('span.grow', 'Screen fit'), h('small', `${S.settings.screen_zoom || 100}%`)),
       row(SaverTime, icon('spark', 30), h('span.grow', 'Screen saver'), h('small', S.settings.screensaver_minutes ? `${S.settings.screensaver_minutes} min` : 'Off')),
       row(() => PumpCheck(), icon('check', 30), h('span.grow', 'Pump check')),
       row(() => Update(), icon('spark', 30), h('span.grow', 'Update'), h('small' + (S.update.available ? '.new' : ''), S.update.available ? 'Available' : '')),
@@ -531,6 +538,32 @@ function Speed() {
   page('speed', 'Pour speed', 'For pumps that are not calibrated',
     [h('div.stepper', h('button', { onclick: () => change(-0.5), 'aria-label': 'Less' }, icon('minus', 40)), out, h('button', { onclick: () => change(0.5), 'aria-label': 'More' }, icon('plus', 40))), flip],
     pill('Back', Settings));
+}
+
+// Screen fit: grow or shrink the whole layout, and nudge it, until the orange ring
+// sits right at the edge of the glass. Changes show straight away and are saved.
+function ScreenFit() {
+  const now = { zoom: S.settings.screen_zoom || 100, x: S.settings.screen_x || 0, y: S.settings.screen_y || 0 };
+  const out = h('output');
+  let timer;
+  const apply = () => {
+    S.settings = { ...S.settings, screen_zoom: now.zoom, screen_x: now.x, screen_y: now.y };
+    fit();
+    out.replaceChildren(`${now.zoom}%`, h('small', 'size'));
+    clearTimeout(timer);
+    timer = setTimeout(() => attempt(() => put('/settings', { screen_zoom: now.zoom, screen_x: now.x, screen_y: now.y }), (s) => { S.settings = s; }), 500);
+  };
+  const size = (by) => { now.zoom = Math.max(70, Math.min(150, now.zoom + by)); apply(); };
+  const move = (dx, dy) => { now.x = Math.max(-120, Math.min(120, now.x + dx)); now.y = Math.max(-120, Math.min(120, now.y + dy)); apply(); };
+  const arrow = (label, dx, dy, rot) => h('button.nudge', { onclick: () => move(dx, dy), 'aria-label': label },
+    h('span', { style: { transform: `rotate(${rot}deg)` } }, icon('back', 26)));
+  apply();
+  page('screen-fit', 'Screen fit', 'Make the orange ring meet the edge of the glass',
+    [h('div.stepper', h('button', { onclick: () => size(-1), 'aria-label': 'Smaller' }, icon('minus', 40)), out, h('button', { onclick: () => size(1), 'aria-label': 'Bigger' }, icon('plus', 40))),
+      h('div.nudges', arrow('Move up', 0, -2, 90), h('div', arrow('Move left', -2, 0, 0), arrow('Move right', 2, 0, 180)), arrow('Move down', 0, 2, 270)),
+      h('p.note.small', `Screen reported by the Pi: ${innerWidth} × ${innerHeight}. `,
+        h('button.linkish', { onclick: () => { now.zoom = 100; now.x = 0; now.y = 0; apply(); } }, 'Reset'))],
+    pill('Done', Settings));
 }
 
 function SaverTime() {

@@ -9,7 +9,7 @@ body { display: grid; place-items: center; }
   position: relative; width: 720px; height: 720px; flex: none;
   clip-path: circle(360px at 50% 50%);
   background: radial-gradient(circle at 50% 46%, #1a0e06 0%, #070402 52%, #000 74%);
-  transform: scale(var(--fit, 1)); transform-origin: center;
+  transform: translate(var(--nudge-x, 0px), var(--nudge-y, 0px)) scale(var(--fit, 1)); transform-origin: center;
   overflow: hidden;
 }
 
@@ -253,3 +253,11 @@ body { display: grid; place-items: center; }
 
 /* Lists scroll by dragging (see drag to scroll in kiosk.js), so the browser's own touch panning is off. */
 .rows, .howto-steps, .note.small, .wheel .chips, [data-scroll] { touch-action: none; }
+
+/* Screen fit */
+.nudges { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 10px; }
+.nudges > div { display: flex; gap: 70px; }
+.nudge { width: 56px; height: 56px; border-radius: 28px; background: var(--char); display: grid; place-items: center; color: var(--bone); }
+.nudge:active { background: #3b2818; }
+.nudge span { display: grid; place-items: center; }
+.linkish { color: var(--neon); font-weight: 700; text-decoration: underline; font-size: inherit; }
