@@ -52,13 +52,13 @@ function typing() {
 }
 main.addEventListener('focusout', () => setTimeout(() => { if (S.stale && !typing()) { S.stale = false; render(); } }, 60));
 
-/** The neon ring around a drink. Returns the element plus a way to set progress. */
-function halo(src) {
+/** The neon ring around a drink's glass badge. Returns the element plus a way to set progress. */
+function halo(drink) {
   const el = h('div.halo', {
     html: `<svg viewBox="0 0 220 220"><circle class="glow" cx="110" cy="110" r="100"/><circle class="tube" cx="110" cy="110" r="100"/>
       <circle class="core" cx="110" cy="110" r="100"/><circle class="fill" cx="110" cy="110" r="100" transform="rotate(-90 110 110)"/></svg>`,
   });
-  el.append(src ? h('img', { src, alt: '' }) : h('div.none', icon('drop', 90)));
+  el.append(drink ? glassBadge(drink, 200) : h('div.none', icon('drop', 90)));
   const fill = el.querySelector('.fill');
   el.progress = (p) => { fill.style.strokeDashoffset = 628.3 * (1 - p); };
   return el;
@@ -90,16 +90,17 @@ function toggle(on, onchange) {
 
 function Menu() {
   const filters = [['all', 'All'], ['ready', 'Ready to pour'], ['fav', 'Favorites']];
-  const shown = S.drinks.filter((d) => S.filter === 'all' || (S.filter === 'ready' ? d.ready : d.favorite));
+  const shown = S.drinks.filter((d) => S.filter === 'all' || (S.filter === 'ready' ? d.ready : d.favorite))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   return [
     h('h1', 'Menu'),
     h('div.chips', filters.map(([key, label]) => h('button' + (S.filter === key ? '.on' : ''), { onclick: () => { S.filter = key; render(); } }, label))),
     shown.length
       ? h('div.grid', shown.map((d) => h('button.card' + (d.ready ? '' : '.missing'), { onclick: () => Drink(d.id) },
         d.favorite && h('span.fav', icon('star', 20)),
-        h('img', { src: d.thumb, alt: '', loading: 'lazy' }),
-        h('span.fun', d.fun_name),
-        h('span.real', d.ready ? (d.fun_name === d.name ? oz(d.total_oz) : d.name) : 'Needs ' + lower(d.missing)))))
+        glassBadge(d, 120),
+        h('span.fun', d.name),
+        h('span.real', d.ready ? oz(d.total_oz) : 'Needs ' + lower(d.missing)))))
       : h('div.blank',
         S.drinks.length ? h('p', S.filter === 'fav' ? 'No favorites yet. Open a drink and tap the star.' : 'Nothing is ready. Load the missing ingredients under Bar.')
           : [h('p', 'The menu is empty.'), h('div.actions', { style: { justifyContent: 'center' } }, btn('Create drinks', () => go('create'), 'go'))]),
@@ -153,12 +154,10 @@ function Drink(id) {
       e.currentTarget.dataset.armed = '1';
       e.currentTarget.lastChild.textContent = 'Tap again to delete';
     };
-    const picture = () => attempt(() => post(`/drinks/${id}/image`), () => { close(); toast('Drawing a new picture. This takes about a minute.'); });
 
     return [
-      halo(drink.image),
-      h('h1', drink.fun_name),
-      drink.fun_name !== drink.name && h('p.real', drink.name),
+      halo(drink),
+      h('h1', drink.name),
       h('ul.recipe', recipe.map((item) => h('li',
         h('span.n', item.name, drink.missing.includes(item.name) && h('small', 'Not on any pump')),
         h('button.round', { onclick: () => change(item, -0.25), 'aria-label': `Less ${item.name}` }, icon('minus', 20)),
@@ -185,7 +184,6 @@ function Drink(id) {
       h('div.actions', saveNotesBtn),
       h('div.actions.split',
         h('button.btn.small.quiet', { onclick: star }, icon('star', 18), drink.favorite ? 'Remove favorite' : 'Favorite'),
-        S.settings.has_api_key && h('button.btn.small.quiet', { onclick: picture }, icon('brush', 18), 'New picture'),
         h('button.btn.small.quiet', { onclick: remove }, icon('trash', 18), h('span', 'Delete'))),
     ];
   });
@@ -210,9 +208,9 @@ function onJob(job) {
 function openPour() {
   const job = S.job;
   const drink = S.drinks.find((d) => d.id === job.drink_id);
-  const ring = halo(drink ? drink.image : null);
+  const ring = halo(job.kind === 'pour' ? drink : null);
   ring.classList.add('live');
-  const title = h('h1', (job.kind === 'pour' && job.size === 'double' ? 'Double ' : '') + job.title);
+  const title = h('h1', job.kind === 'pour' && drink ? drink.name : job.title);
   const steps = h('ul.steps');
   const stop = h('button.btn.stop', { onclick: () => attempt(() => post('/stop'), (r) => onJob(r.job)) }, 'Stop');
   pourEl = h('div.pour', ring, title, steps, stop);
@@ -240,7 +238,7 @@ function openPour() {
       const okBtn = btn('OK', () => {
         howto.remove(); okBtn.remove();
         title.textContent = 'Enjoy';
-        el.append(h('p.hint', done.title));
+        el.append(h('p.hint', drink.name));
         setTimeout(() => el.remove(), 1800);
       }, 'go');
       el.append(howto, okBtn);
@@ -248,12 +246,12 @@ function openPour() {
       return;
     }
     title.textContent = ok ? (done.kind === 'pour' ? 'Enjoy' : 'Done') : done.status === 'error' ? 'Pump error' : 'Stopped';
-    pourEl.append(h('p.hint', ok ? (done.kind === 'pour' ? done.title : '') : 'All pumps are off.'));
+    pourEl.append(h('p.hint', ok ? (done.kind === 'pour' ? (drink ? drink.name : done.title) : '') : 'All pumps are off.'));
     setTimeout(() => {
       el.remove(); pourEl = null;
       const next = S.afterJob; S.afterJob = null;
-      if (next && ok) next();
-    }, ok && S.afterJob ? 900 : 2200);
+      if (next && (ok || done.status === 'stopped')) next();
+    }, S.afterJob && done.status !== 'error' ? 900 : 2200);
   };
   document.body.append(pourEl);
   tick();
@@ -274,6 +272,13 @@ function pumpRows() {
   ];
 }
 
+// Prime one pump: it runs for up to 20 seconds. Tap Stop as soon as liquid comes out;
+// if nothing has come out yet, prime it again.
+const PRIME_SECONDS = 20;
+function prime(id, then) {
+  return attempt(() => post('/pumps/run', { kind: 'prime', pumps: [id], seconds: PRIME_SECONDS }), (job) => { S.afterJob = then || null; onJob(job); });
+}
+
 function Bar() {
   const loaded = S.pumps.filter((p) => p.ingredient).length;
   const run = (kind, seconds) => attempt(() => post('/pumps/run', { kind, pumps: 'loaded', seconds }), onJob);
@@ -286,8 +291,8 @@ function Bar() {
     h('div.box', pumpRows()),
     h('p.hint', { style: { marginTop: '10px' } }, 'Faster pours: put the same ingredient on two pumps and Tipsy splits it between them.'),
     h('h2', 'Lines'),
+    h('p.hint', { style: { marginBottom: '10px' } }, 'To fill a tube, tap Tune next to its pump and use Prime 20 s.'),
     h('div.box',
-      job('Prime', 'Fills each tube. Put a glass under the spout. 6 seconds per pump.', 'prime', 6),
       job('Empty', 'Runs backwards so what is in the tubes returns to the bottles.', 'clean', 10),
       job('Flush with water', 'Put the tubes in warm water and a large glass under the spout.', 'flush', 15)),
   ];
@@ -312,11 +317,12 @@ function PumpSheet(id, measure) {
       h('h1', `Pump ${id}`),
       h('p.real', p.ingredient || 'Empty'),
       h('div.box',
-        h('div.line', h('div.grow', h('b', 'Test'), h('small', 'Runs this pump for 5 seconds.')), btn('Run', () => test(5, null), 'small')),
+        h('div.line', h('div.grow', h('b', 'Prime'), h('small', `Runs for up to ${PRIME_SECONDS} seconds. Tap Stop when liquid comes out. Nothing yet? Prime again.`)),
+          btn(`Prime ${PRIME_SECONDS} s`, () => { close(); prime(id, () => PumpSheet(id)); }, 'small.go')),
         h('div.line', h('div.grow', h('b', 'Calibrate'), h('small', p.seconds_per_oz
           ? `Pours 1 oz in ${p.seconds_per_oz} seconds.`
           : `Not calibrated. Uses the default of ${S.settings.seconds_per_oz} seconds per ounce.`)),
-        btn('Start', () => test(SECONDS, () => PumpSheet(id, true)), 'small.go')),
+        btn('Start', () => test(SECONDS, () => PumpSheet(id, true)), 'small')),
         p.seconds_per_oz && h('div.line', h('div.grow', 'Go back to the default speed'),
           btn('Clear', () => attempt(() => put('/pumps/' + id, { seconds_per_oz: null }), async () => { await load(); render(); redraw(); }), 'small')),
         h('div.line', h('div.grow', h('b', 'Runs backwards'), h('small', 'Turn on if this one pump pulls instead of pours.')),
@@ -341,7 +347,6 @@ function Create() {
   const hasKey = S.settings.has_api_key;
   const busy = S.task && S.task.status === 'running';
   const loaded = [...new Set(S.pumps.filter((p) => p.ingredient).map((p) => p.ingredient))];
-  const missingArt = S.drinks.filter((d) => !d.has_image).length;
   const total = h('output');
   const paintTotal = () => { total.textContent = oz(Object.values(draft.amounts).reduce((a, b) => a + b, 0)); };
   paintTotal();
@@ -360,7 +365,7 @@ function Create() {
     h('h1', 'Create'),
     taskBox(),
     h('h2', 'Ask the bartender'),
-    h('p.lead', 'Tipsy invents drinks from what is on your pumps and draws a picture of each one.'),
+    h('p.lead', 'Tipsy invents drinks from what is on your pumps, with the glass and the steps for each one.'),
     h('div.box',
       h('label.f', h('span', 'Any requests?'),
         h('textarea.in', { placeholder: 'Something citrusy and not too sweet', value: draft.request, oninput: (e) => { draft.request = e.target.value; } })),
@@ -389,11 +394,6 @@ function Create() {
         h('small', 'Shown after the pour: anything added by hand, and the garnish.')),
       h('div.actions', h('button.btn.wide', { disabled: !loaded.length, onclick: saveOwn }, 'Save drink'))),
 
-    hasKey && missingArt > 0 && [
-      h('h2', 'Pictures'),
-      h('div.box', h('div.line', h('div.grow', h('b', `${missingArt} ${missingArt === 1 ? 'drink has' : 'drinks have'} no picture`), h('small', 'Tipsy can draw them.')),
-        h('button.btn.small', { disabled: busy, onclick: () => attempt(() => post('/menu/draw-missing'), (t) => { S.task = t.kind ? t : S.task; render(); }) }, 'Draw'))),
-    ],
   ];
 }
 
@@ -586,8 +586,10 @@ function Setup() {
     ],
     prime: () => [
       h('h1', 'Fill the tubes'),
-      h('p.lead', 'Put a glass under the spout. Each loaded pump runs for 6 seconds so the first drink is not short. Run it again if a tube is still empty.'),
-      h('div.actions', btn('Prime the lines', () => attempt(() => post('/pumps/run', { kind: 'prime', pumps: 'loaded', seconds: 6 }), onJob), 'go.wide')),
+      h('p.lead', `Put a glass under the spout and prime each pump. It runs for up to ${PRIME_SECONDS} seconds: tap Stop as soon as liquid comes out. Nothing yet? Prime it again.`),
+      h('div.box', S.pumps.filter((p) => p.ingredient).map((p) => h('div.line',
+        h('div.grow', h('b', `Pump ${p.id}`), h('small', p.ingredient)),
+        btn(`Prime ${PRIME_SECONDS} s`, () => prime(p.id), 'small')))),
       h('div.actions.split', back, btn('Next', next)),
     ],
     menu: () => [

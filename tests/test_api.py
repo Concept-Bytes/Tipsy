@@ -163,3 +163,13 @@ def test_screensaver_setting(client):
     assert client.get('/api/settings').json()['screensaver_minutes'] == 5
     assert client.put('/api/settings', json={'screensaver_minutes': 999}).json()['screensaver_minutes'] == 120
     assert client.put('/api/settings', json={'screensaver_minutes': 0}).json()['screensaver_minutes'] == 0
+
+
+def test_new_menus_draw_no_ai_pictures(client, monkeypatch):
+    from tipsy import server
+    monkeypatch.setattr(ai, 'generate_recipes', lambda request, count: [
+        {'name': 'Gin Rickey', 'fun_name': 'Gin Rickey', 'ingredients': [{'name': 'Gin', 'oz': 2}], 'glass': 'highball'}])
+    monkeypatch.setattr(ai, 'generate_image', lambda drink: (_ for _ in ()).throw(AssertionError('no pictures')))
+    server._write_menu('', 1, False)
+    rickey = next(d for d in client.get('/api/drinks').json() if d['name'] == 'Gin Rickey')
+    assert rickey['glass_shape'] == 'highball'

@@ -453,8 +453,10 @@ function Result(job, finished) {
   ));
   setTimeout(() => {
     if (S.current !== 'result') return;
-    if (ok && next) next(); else if (S.settings.setup_complete === false && !S.drinks.length) Welcome(); else Home();
-  }, ok && next ? 1300 : 2600);
+    // After Stop on a pump job (priming), go straight back to that pump too.
+    const back = next && (ok || (job.status === 'stopped' && job.kind !== 'pour'));
+    if (back) next(); else if (S.settings.setup_complete === false && !S.drinks.length) Welcome(); else Home();
+  }, next && job.status !== 'error' && (ok || job.kind !== 'pour') ? 1100 : 2600);
 }
 
 function onJob(job) {
@@ -493,7 +495,6 @@ function Settings() {
       row(() => Wifi(), wifiBars(wifi.connected ? 90 : 0, 30), h('span.grow', 'Wi-Fi'), h('small', wifi.hotspot ? 'Setup hotspot' : wifi.ssid || (wifi.connected ? 'Wired' : 'Not connected'))),
       row(() => PhoneQR(), icon('phone', 30), h('span.grow', 'Phone app')),
       row(Pumps, icon('bottle', 30), h('span.grow', 'Pumps'), h('small', `${S.pumps.filter((p) => p.ingredient).length} loaded`)),
-      row(() => Confirm('Prime lines', 'Put a glass under the spout. Each loaded pump runs for 6 seconds to fill its tube.', 'prime', 6), icon('drop', 30), h('span.grow', 'Prime lines')),
       row(() => Confirm('Empty lines', 'Each loaded pump runs backwards for 10 seconds, sending what is in the tubes back to the bottles.', 'clean', 10), icon('drop', 30), h('span.grow', 'Empty lines')),
       row(() => Confirm('Flush with water', 'Put every intake tube in warm water and a large glass under the spout. Each loaded pump runs for 15 seconds.', 'flush', 15), icon('drop', 30), h('span.grow', 'Flush with water')),
       row(Speed, icon('glass', 30), h('span.grow', 'Pour speed'), h('small', `${S.settings.seconds_per_oz} s per oz`)),
@@ -648,11 +649,12 @@ function Pumps() {
 
 function Pump(id) {
   const p = S.pumps[id - 1];
-  const run = () => attempt(() => post('/pumps/run', { kind: 'test', pumps: [id], seconds: 5 }), (job) => { S.afterJob = () => Pump(id); onJob(job); });
+  // Prime: runs for up to 20 seconds. Tap Stop once liquid comes out; nothing yet? Prime again.
+  const prime = () => attempt(() => post('/pumps/run', { kind: 'prime', pumps: [id], seconds: 20 }), (job) => { S.afterJob = () => Pump(id); onJob(job); });
   page('pump', `Pump ${id}`, p.seconds_per_oz ? `Calibrated: 1 oz in ${p.seconds_per_oz} seconds` : 'Not calibrated',
     [h('p.big', p.ingredient || 'Empty'),
       h('div', { style: { display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' } },
-        pill('Change', () => Pick(id)), pill('Run 5 s', run), pill('Calibrate', () => Calibrate(id)))],
+        pill('Change', () => Pick(id)), pill('Prime 20 s', prime, 'go'), pill('Calibrate', () => Calibrate(id)))],
     pill('Back', Pumps), () => Pump(id));
 }
 

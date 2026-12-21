@@ -42,7 +42,8 @@ h2 { font-family: var(--display); font-weight: 400; font-size: 23px; margin: 30p
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .card { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 12px 10px 14px; border-radius: 24px; background: radial-gradient(circle at 50% 38%, #2a1709 0%, var(--smoke) 62%); box-shadow: inset 0 0 0 1px var(--line); transition: transform .15s var(--ease); }
 .card:active { transform: scale(.97); }
-.card img { width: 82%; aspect-ratio: 1; object-fit: contain; filter: drop-shadow(0 10px 14px rgba(0, 0, 0, .55)); }
+.card .badge { width: 78% !important; height: auto !important; aspect-ratio: 1; margin-bottom: 4px; box-shadow: inset 0 0 0 1.5px rgba(255, 241, 222, .16), 0 10px 22px rgba(0, 0, 0, .5); }
+.card.missing .badge { filter: grayscale(.8); opacity: .7; }
 .card .fun { font-family: var(--display); font-size: 19px; line-height: 1.15; margin-top: 8px; }
 .card .real { color: var(--dim); font-size: 14px; margin-top: 2px; }
 .card.missing img { filter: grayscale(.9) brightness(.5); }
@@ -167,3 +168,5 @@ input[type=range] { width: 100%; accent-color: var(--neon); height: 34px; }
 .badge { flex: none; border-radius: 50%; display: grid; place-items: center; background: radial-gradient(circle at 50% 38%, #2e1f13 0%, #150d07 72%); box-shadow: inset 0 0 0 1.5px rgba(255, 241, 222, .16); }
 .badge svg { width: 76%; height: 76%; overflow: visible; }
 select.in { color: var(--bone); appearance: none; -webkit-appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%); background-position: calc(100% - 22px) 50%, calc(100% - 16px) 50%; background-size: 6px 6px; background-repeat: no-repeat; padding-right: 40px; }
+
+.halo > .badge { position: absolute; inset: 13%; width: auto !important; height: auto !important; }

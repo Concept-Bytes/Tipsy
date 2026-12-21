@@ -259,9 +259,9 @@ def _write_menu(request: str, count: int, replace: bool) -> None:
     if replace:
         for drink in store.get_drinks():
             store.delete_drink(drink['id'])
-    created = [store.upsert_drink(r) for r in recipes]
-    touch()
-    _draw(created)
+    for recipe in recipes:
+        store.upsert_drink(recipe)
+    touch()   # each drink's glass badge is drawn by the screens, so no AI pictures are needed
 
 
 @app.post('/api/menu/generate')
