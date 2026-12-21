@@ -67,8 +67,8 @@ h2 { font-family: var(--display); font-weight: 400; font-size: 23px; margin: 30p
 
 /* the ring: frames the hero drink and fills while it pours */
 .halo { position: relative; width: min(64vw, 270px); aspect-ratio: 1; margin: 6px auto 10px; }
-.halo svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.halo circle { fill: none; }
+.halo > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.halo > svg circle { fill: none; }
 .halo .glow { stroke: var(--ember); stroke-width: 12; opacity: .45; filter: blur(7px); }
 .halo .tube { stroke: var(--neon); stroke-width: 5; }
 .halo .core { stroke: #fff; stroke-width: 1.6; }
