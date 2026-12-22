@@ -38,6 +38,7 @@ DEFAULT_SETTINGS = {
     'invert_direction': True,   # matches the original Tipsy default
     'hotspot_fallback': True,
     'screensaver_minutes': 5,   # idle minutes before the bouncing logo; 0 is off
+    'sleep_minutes': 60,        # idle minutes before the screen goes black; 0 is never
     'screen_zoom': 100,         # % size of the round screen layout, to meet the edge of the glass
     'screen_x': 0,              # nudge the layout right (+) or left (-), in layout pixels
     'screen_y': 0,              # nudge the layout down (+) or up (-), in layout pixels
@@ -309,6 +310,7 @@ def update_settings(changes: dict) -> dict:
             settings[key] = value
         settings['seconds_per_oz'] = min(60.0, max(0.5, settings['seconds_per_oz']))
         settings['screensaver_minutes'] = min(120, max(0, settings['screensaver_minutes']))
+        settings['sleep_minutes'] = min(1440, max(0, settings['sleep_minutes']))
         settings['screen_zoom'] = min(150, max(70, settings['screen_zoom']))
         settings['screen_x'] = min(120, max(-120, settings['screen_x']))
         settings['screen_y'] = min(120, max(-120, settings['screen_y']))

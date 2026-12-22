@@ -182,3 +182,9 @@ def test_spirit_buttons_use_the_pump_spelling(client):
     labels = store.spirit_labels([{'ingredient': 'Bourbon'}, {'ingredient': 'Rye'}, {'ingredient': 'gin'}])
     assert labels == {'Gin': 'Gin'}   # two whiskies keep the family name; typed case is tidied
     assert store.spirits_of({'ingredients': [{'name': 'Bourbon', 'oz': 2}]}, labels) == ['Whisky']
+
+
+def test_sleep_setting(client):
+    assert client.get('/api/settings').json()['sleep_minutes'] == 60
+    assert client.put('/api/settings', json={'sleep_minutes': 5000}).json()['sleep_minutes'] == 1440
+    assert client.put('/api/settings', json={'sleep_minutes': 0}).json()['sleep_minutes'] == 0

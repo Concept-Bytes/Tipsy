@@ -128,23 +128,36 @@ const endDrag = (e) => {
 addEventListener('pointerup', endDrag, true);
 addEventListener('pointercancel', endDrag, true);
 
-// ---------------------------------------------------------------- screen saver
+// ---------------------------------------------------------------- screen saver and sleep
 // After the chosen minutes with no touches, the Tipsy logo bounces around the circle.
-// A touch wakes it to the start of the drink list. Never during a pour or an update.
+// Later (Sleep, 1 hour by default) the screen goes completely black. Either way a touch
+// wakes it to the start of the drink list. Neither starts during a pour or an update.
 
 const SAVER_COLOURS = ['#ff7a1a', '#ffc857', '#8ce99a', '#5ec8ff', '#ff6fae'];
-let saverTimer = 0, saverFrame = 0;
+const BUSY = ['job', 'updating', 'welcome', 'hotspot', 'joining', 'measure', 'check', 'fix'];
+let saverTimer = 0, sleepTimer = 0, saverFrame = 0;
+const busy = () => BUSY.includes(S.current) || (S.job && S.job.status === 'running');
 
 function armSaver() {
+  if (S.saving) return;   // already showing: the sleep timer set at the last touch keeps running
   clearTimeout(saverTimer);
-  const minutes = S.settings.screensaver_minutes;
-  if (!minutes || S.saving) return;
-  saverTimer = setTimeout(startSaver, minutes * 60000);
+  clearTimeout(sleepTimer);
+  const minutes = S.settings.screensaver_minutes, sleep = S.settings.sleep_minutes;
+  if (minutes) saverTimer = setTimeout(startSaver, minutes * 60000);
+  if (sleep) sleepTimer = setTimeout(startSleep, sleep * 60000);
+}
+
+function startSleep() {
+  if (busy()) { sleepTimer = setTimeout(startSleep, 60000); return; }   // try again in a minute
+  if (!S.saving) startSaver();
+  if (!S.saving) return;
+  S.sleeping = true;
+  cancelAnimationFrame(saverFrame);   // nothing moves while asleep
+  stage.classList.add('sleeping');
 }
 
 function startSaver() {
-  const busy = ['job', 'updating', 'welcome', 'hotspot', 'joining', 'measure', 'check', 'fix'];
-  if (busy.includes(S.current) || (S.job && S.job.status === 'running')) return armSaver();
+  if (busy()) { clearTimeout(saverTimer); saverTimer = setTimeout(startSaver, 60000); return; }
   S.saving = true;
   stage.classList.add('saving');
   saverEl.hidden = false;
@@ -179,9 +192,10 @@ function startSaver() {
 function stopSaver(goHome = true) {
   if (!S.saving) return;
   S.saving = false;
+  S.sleeping = false;
   cancelAnimationFrame(saverFrame);
   saverEl.hidden = true;
-  stage.classList.remove('saving');
+  stage.classList.remove('saving', 'sleeping');
   if (goHome && S.settings.setup_complete) { S.spirit = ''; S.homeId = null; Home(); }
   armSaver();
 }
@@ -506,6 +520,7 @@ function Settings() {
       row(Speed, icon('glass', 30), h('span.grow', 'Pour speed'), h('small', `${S.settings.seconds_per_oz} s per oz`)),
       row(ScreenFit, icon('phone', 30), h('span.grow', 'Screen fit'), h('small', `${S.settings.screen_zoom || 100}%`)),
       row(SaverTime, icon('spark', 30), h('span.grow', 'Screen saver'), h('small', S.settings.screensaver_minutes ? `${S.settings.screensaver_minutes} min` : 'Off')),
+      row(SleepTime, icon('power', 30), h('span.grow', 'Sleep'), h('small', sleepShort(S.settings.sleep_minutes))),
       row(() => PumpCheck(), icon('check', 30), h('span.grow', 'Pump check')),
       row(() => Update(), icon('spark', 30), h('span.grow', 'Update'), h('small' + (S.update.available ? '.new' : ''), S.update.available ? 'Available' : '')),
       row(Power, icon('power', 30), h('span.grow', 'Power')),
@@ -566,28 +581,44 @@ function ScreenFit() {
     pill('Done', Settings));
 }
 
-function SaverTime() {
-  const CHOICES = [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60];
-  let at = CHOICES.indexOf(S.settings.screensaver_minutes);
-  if (at < 0) at = CHOICES.findIndex((m) => m >= S.settings.screensaver_minutes);
-  if (at < 0) at = CHOICES.length - 1;
+// A page that picks a number of minutes from a short list, for the screen saver and sleep.
+function MinutesPage(name, title, sub, key, choices, word, tryIt) {
+  // A value set on the phone that is not in the list is added, so the page shows it as it is.
+  if (!choices.includes(S.settings[key])) choices = [...choices, S.settings[key]].sort((a, b) => a - b);
+  let at = choices.indexOf(S.settings[key]);
   const out = h('output');
-  const paint = () => {
-    const m = CHOICES[at];
-    out.replaceChildren(m ? String(m) : 'Off', h('small', m ? (m === 1 ? 'minute' : 'minutes') : 'never starts'));
-  };
+  const paint = () => { const [big, small] = word(choices[at]); out.replaceChildren(big, h('small', small)); };
   let timer;
   const change = (by) => {
-    at = Math.max(0, Math.min(CHOICES.length - 1, at + by));
+    at = Math.max(0, Math.min(choices.length - 1, at + by));
     paint();
     clearTimeout(timer);
-    timer = setTimeout(() => attempt(() => put('/settings', { screensaver_minutes: CHOICES[at] }), (s) => { S.settings = s; armSaver(); }), 400);
+    timer = setTimeout(() => attempt(() => put('/settings', { [key]: choices[at] }), (s) => { S.settings = s; armSaver(); }), 400);
   };
   paint();
-  page('saver-time', 'Screen saver', 'Starts after this long with no touches',
+  page(name, title, sub,
     [h('div.stepper', h('button', { onclick: () => change(-1), 'aria-label': 'Sooner' }, icon('minus', 40)), out, h('button', { onclick: () => change(1), 'aria-label': 'Later' }, icon('plus', 40))),
-      h('button.row', { onclick: () => startSaver() }, h('span.grow', 'Show it now'))],
+      h('button.row', { onclick: tryIt }, h('span.grow', 'Try it now'))],
     pill('Back', Settings));
+}
+
+const minutesWord = (m) => (m ? [String(m), m === 1 ? 'minute' : 'minutes'] : ['Off', 'never starts']);
+const sleepWord = (m) => {
+  if (!m) return ['Never', 'the screen stays on'];
+  if (m < 60) return [String(m), 'minutes'];
+  const hours = m / 60;
+  return [String(hours), hours === 1 ? 'hour' : 'hours'];
+};
+const sleepShort = (m) => (!m ? 'Never' : m < 60 ? `${m} min` : `${m / 60} h`);
+
+function SaverTime() {
+  MinutesPage('saver-time', 'Screen saver', 'Starts after this long with no touches',
+    'screensaver_minutes', [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60], minutesWord, () => startSaver());
+}
+
+function SleepTime() {
+  MinutesPage('sleep-time', 'Sleep', 'The screen goes black after this long with no touches. A tap wakes it.',
+    'sleep_minutes', [0, 15, 30, 45, 60, 90, 120, 180, 240, 360, 480], sleepWord, () => startSleep());
 }
 
 async function Update(checkNow) {

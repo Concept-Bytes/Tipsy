@@ -261,3 +261,7 @@ body { display: grid; place-items: center; }
 .nudge:active { background: #3b2818; }
 .nudge span { display: grid; place-items: center; }
 .linkish { color: var(--neon); font-weight: 700; text-decoration: underline; font-size: inherit; }
+
+/* Sleep: everything goes black; a tap anywhere wakes it */
+#stage.sleeping #ring, #stage.sleeping #footer { opacity: 0; transition: opacity 1.5s; }
+#stage.sleeping .saver-logo { opacity: 0; transition: opacity 1.5s; }

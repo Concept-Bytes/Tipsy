@@ -443,7 +443,8 @@ function Settings() {
 
     h('h2', 'Touchscreen'),
     h('div.box',
-      number('screensaver_minutes', 'Screen saver', 'Minutes with no touches before the Tipsy logo starts bouncing. 0 is off.', 1, 0, 120)),
+      number('screensaver_minutes', 'Screen saver', 'Minutes with no touches before the Tipsy logo starts bouncing. 0 is off.', 1, 0, 120),
+      number('sleep_minutes', 'Sleep', 'Minutes with no touches before the screen goes black. A tap wakes it. 0 is never.', 15, 0, 1440)),
 
     h('h2', 'Wi-Fi'),
     h('div.box',
