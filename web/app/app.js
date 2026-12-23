@@ -20,12 +20,20 @@ const S = {
 // ------------------------------------------------------------------ helpers
 
 let toastTimer;
+// A short message above the tabs. Longer messages stay longer (up to 9 s) so there is time
+// to read them; a tap closes it early. It fades out where it is rather than sliding away.
 function toast(message, bad) {
   toastEl.textContent = message;
   toastEl.className = 'show' + (bad ? ' bad' : '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toastEl.className = bad ? 'bad' : ''), bad ? 5000 : 2800);
+  const time = Math.min(9000, Math.max(bad ? 5000 : 2800, 1500 + message.length * 55));
+  toastTimer = setTimeout(hideToast, time);
 }
+function hideToast() {
+  clearTimeout(toastTimer);
+  toastEl.className = toastEl.className.replace('show', '').trim();
+}
+toastEl.addEventListener('click', hideToast);
 
 async function attempt(action, done) {
   try {
@@ -387,7 +395,7 @@ function Create() {
     await load(); S.tab = 'menu'; render();
     const saved = S.drinks.find((d) => d.id === drink.id);
     toast(saved && saved.missing && saved.missing.length
-      ? `${drink.name} is saved. It shows “Needs ${lower(saved.missing)}” until you load it.`
+      ? `${drink.name} is saved. It shows “Needs ${lower(saved.missing)}” until you load ${saved.missing.length > 1 ? 'them' : 'it'}.`
       : `${drink.name} is on the menu`);
   });
   const saveBtn = h('button.btn.wide', { disabled: !draft.name.trim() || !picked.length, onclick: saveOwn }, 'Save drink');
