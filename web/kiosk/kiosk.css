@@ -242,8 +242,10 @@ body { display: grid; place-items: center; }
 .keys-screen .cancel { margin-top: 14px; min-height: 52px; font-size: 21px; }
 
 /* ---------- toast ---------- */
-#toast { position: absolute; left: 50%; top: 64px; z-index: 30; transform: translate(-50%, -160px); max-width: 420px; padding: 14px 26px; border-radius: 30px; background: var(--bone); color: #1a0a00; font-size: 21px; font-weight: 600; text-align: center; transition: transform .4s var(--spring); pointer-events: none; }
-#toast.show { transform: translate(-50%, 0); }
+#toast { position: absolute; left: 50%; top: 64px; z-index: 30; transform: translate(-50%, -24px); opacity: 0; visibility: hidden; max-width: 420px; padding: 14px 26px; border-radius: 30px;
+  background: var(--bone); color: #1a0a00; font-size: 21px; font-weight: 600; text-align: center; box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+  transition: transform .35s var(--spring), opacity .3s, visibility 0s .35s; pointer-events: none; }
+#toast.show { transform: translate(-50%, 0); opacity: 1; visibility: visible; transition: transform .35s var(--spring), opacity .2s, visibility 0s; pointer-events: auto; }
 #toast.bad { background: var(--stop); color: #fff; }
 
 /* pump check */

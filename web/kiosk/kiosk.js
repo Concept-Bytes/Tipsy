@@ -49,12 +49,19 @@ function show(name, el, rerender) {
 }
 
 let toastTimer;
+// A message near the top. Longer messages stay longer (up to 9 s); a tap closes it early.
+// Hidden messages fade out completely, so a tall one can never peek in at the top.
 function toast(message, bad) {
   toastEl.textContent = message;
   toastEl.className = 'show' + (bad ? ' bad' : '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (toastEl.className = bad ? 'bad' : ''), 3200);
+  toastTimer = setTimeout(hideToast, Math.min(9000, Math.max(3200, 1500 + message.length * 55)));
 }
+function hideToast() {
+  clearTimeout(toastTimer);
+  toastEl.className = toastEl.className.replace('show', '').trim();
+}
+toastEl.addEventListener('pointerdown', (e) => { if (toastEl.classList.contains('show')) { e.stopPropagation(); hideToast(); } });
 
 async function attempt(action, done) {
   try {
