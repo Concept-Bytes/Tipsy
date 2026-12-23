@@ -341,7 +341,7 @@ function taskBox() {
     h('p.hint', { style: { marginTop: '8px' } }, 'Writing recipes and drawing each drink takes a few minutes. You can keep using Tipsy.'));
 }
 
-const draft = { request: '', count: 6, replace: false, name: '', amounts: {}, prep: '', finish: '' };
+const draft = { request: '', count: 6, replace: false, name: '', amounts: {}, extras: [], extra: '', prep: '', finish: '' };
 
 function Create() {
   const hasKey = S.settings.has_api_key;
@@ -352,14 +352,45 @@ function Create() {
   paintTotal();
 
   const write = () => attempt(() => post('/menu/generate', { request: draft.request, count: draft.count, replace: draft.replace }), (t) => { S.task = t; render(); });
+  // Build your own can use any ingredient: the loaded ones, plus extras typed in for bottles
+  // that are not on a pump yet. Those drinks are saved and show "Needs ..." until loaded.
+  const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  draft.extras = draft.extras.filter((x) => !loaded.some((l) => same(l, x)));   // loaded since it was added
+  const mixed = [...loaded, ...draft.extras];
+  const picked = mixed.filter((name) => (draft.amounts[name] || 0) > 0);
+  const addExtra = () => {
+    const name = draft.extra.trim().replace(/\s+/g, ' ');
+    if (!name) return;
+    const known = mixed.find((m) => same(m, name));
+    if (!known) draft.extras.push(name);
+    draft.extra = '';
+    render();
+    if (known) toast(`${known} is already in the list`);
+  };
+  const removeExtra = (name) => { draft.extras = draft.extras.filter((x) => x !== name); delete draft.amounts[name]; render(); };
+  // Names used in other recipes, so a new one is spelled the same way and matches when loaded.
+  const suggestions = [...new Set(S.drinks.flatMap((d) => d.ingredients.map((i) => i.name)))]
+    .filter((n) => !mixed.some((m) => same(m, n))).sort((a, b) => a.localeCompare(b));
+  const slider = (name, extra) => {
+    const out = h('output', oz(draft.amounts[name] || 0));
+    return h('div.mix' + (extra ? '.extra' : ''),
+      h('b', name, extra && h('small.tag', 'Not on a pump yet')),
+      extra ? h('span.mix-end', out, h('button.round.small', { onclick: () => removeExtra(name), 'aria-label': `Remove ${name}` }, icon('close', 14))) : out,
+      h('input', { type: 'range', min: 0, max: 4, step: 0.25, value: draft.amounts[name] || 0, 'aria-label': name,
+        oninput: (e) => { draft.amounts[name] = +e.target.value; out.textContent = oz(+e.target.value); paintTotal(); saveBtn.disabled = !draft.name.trim() || !mixed.some((m) => (draft.amounts[m] || 0) > 0); } }));
+  };
   const saveOwn = () => attempt(() => post('/drinks', {
-    name: draft.name, ingredients: Object.entries(draft.amounts).filter(([, v]) => v > 0).map(([name, v]) => ({ name, oz: v })),
+    name: draft.name, ingredients: mixed.filter((name) => (draft.amounts[name] || 0) > 0).map((name) => ({ name, oz: draft.amounts[name] })),
     prep: draft.prep, finish: draft.finish,
   }), async (drink) => {
-    draft.name = ''; draft.amounts = {}; draft.prep = ''; draft.finish = '';
-    if (hasKey) await post(`/drinks/${drink.id}/image`).catch(() => {});
-    await load(); S.tab = 'menu'; render(); toast(`${drink.name} is on the menu`);
+    draft.name = ''; draft.amounts = {}; draft.extras = []; draft.extra = ''; draft.prep = ''; draft.finish = '';
+    await load(); S.tab = 'menu'; render();
+    const saved = S.drinks.find((d) => d.id === drink.id);
+    toast(saved && saved.missing && saved.missing.length
+      ? `${drink.name} is saved. It shows “Needs ${lower(saved.missing)}” until you load it.`
+      : `${drink.name} is on the menu`);
   });
+  const saveBtn = h('button.btn.wide', { disabled: !draft.name.trim() || !picked.length, onclick: saveOwn }, 'Save drink');
 
   return [
     h('h1', 'Create'),
@@ -380,19 +411,24 @@ function Create() {
 
     h('h2', 'Build your own'),
     h('div.box',
-      h('label.f', h('span', 'Name'), h('input.in', { placeholder: 'Gin Rickey', value: draft.name, autocapitalize: 'words', oninput: (e) => { draft.name = e.target.value; } })),
-      loaded.length ? h('div', { style: { marginTop: '14px' } }, loaded.map((name) => {
-        const out = h('output', oz(draft.amounts[name] || 0));
-        return h('div.mix', h('b', name), out,
-          h('input', { type: 'range', min: 0, max: 4, step: 0.25, value: draft.amounts[name] || 0, 'aria-label': name,
-            oninput: (e) => { draft.amounts[name] = +e.target.value; out.textContent = oz(+e.target.value); paintTotal(); } }));
-      })) : h('p.hint', { style: { marginTop: '12px' } }, 'Load your pumps under Bar, then mix them here.'),
-      loaded.length && h('div.line', { style: { marginTop: '6px' } }, h('div.grow', h('b', 'Total')), total),
+      h('label.f', h('span', 'Name'), h('input.in', { placeholder: 'Gin Rickey', value: draft.name, autocapitalize: 'words',
+        oninput: (e) => { draft.name = e.target.value; saveBtn.disabled = !draft.name.trim() || !mixed.some((m) => (draft.amounts[m] || 0) > 0); } })),
+      loaded.length ? h('div', { style: { marginTop: '14px' } }, loaded.map((name) => slider(name, false)))
+        : h('p.hint', { style: { marginTop: '12px' } }, 'Nothing is loaded on the pumps yet. Add ingredients below, or load your pumps under Bar.'),
+      draft.extras.length > 0 && h('div', draft.extras.map((name) => slider(name, true))),
+      h('div.f', h('span', 'Add another ingredient'),
+        h('div.add-row',
+          h('input.in', { placeholder: 'For example, Cranberry Juice', value: draft.extra, list: 'ingredient-names', autocapitalize: 'words', enterkeyhint: 'done', 'aria-label': 'Add another ingredient',
+            oninput: (e) => { draft.extra = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); addExtra(); } } }),
+          h('button.btn.small', { onclick: addExtra }, 'Add')),
+        h('datalist', { id: 'ingredient-names' }, suggestions.map((n) => h('option', { value: n }))),
+        h('small', 'For bottles that are not on a pump yet. The drink is saved and becomes ready to pour once you load it.')),
+      mixed.length > 0 && h('div.line', { style: { marginTop: '6px' } }, h('div.grow', h('b', 'Total')), total),
       h('label.f', h('span', 'Before pouring'), h('textarea.in', { placeholder: 'Fill a rocks glass with ice.', value: draft.prep, maxlength: 400, oninput: (e) => { draft.prep = e.target.value; } }),
         h('small', 'Shown on the touchscreen before the pour. One step per line.')),
       h('label.f', h('span', 'After pouring'), h('textarea.in', { placeholder: 'Top with club soda.\nGarnish with a lemon wedge.', value: draft.finish, maxlength: 400, oninput: (e) => { draft.finish = e.target.value; } }),
         h('small', 'Shown after the pour: anything added by hand, and the garnish.')),
-      h('div.actions', h('button.btn.wide', { disabled: !loaded.length, onclick: saveOwn }, 'Save drink'))),
+      h('div.actions', saveBtn)),
 
   ];
 }
